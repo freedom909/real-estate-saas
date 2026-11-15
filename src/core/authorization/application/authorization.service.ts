@@ -90,7 +90,23 @@ export class AuthorizationService {
         reason: "Only platform administrators may suspend listings",
       };
     }
+// ----------------------------------------------
+// CREATE: Platform ADMIN / SUPER_ADMIN
+// ----------------------------------------------
 
+if (
+  action === Action.CREATE &&
+  (
+    identity.globalRole === GlobalRole.ADMIN ||
+    identity.globalRole === GlobalRole.SUPER_ADMIN
+  )
+) {
+  return {
+    allowed: true,
+    code: AuthorizationDecisionCode.ALLOWED,
+    reason: "Platform administrator may create listings",
+  };
+}
     // ----------------------------------------------
     // Tenant Scope
     // ----------------------------------------------
@@ -178,21 +194,41 @@ export class AuthorizationService {
     // DELETE: OWNER only
     // ----------------------------------------------
 
-    if (action === Action.DELETE) {
-      if (identity.membershipRole !== MembershipRole.OWNER) {
-        return {
-          allowed: false,
-          code: AuthorizationDecisionCode.MEMBERSHIP_ROLE_DENIED,
-          reason: "Only tenant owners may delete listings",
-        };
-      }
+// ----------------------------------------------
+// DELETE: OWNER may delete their own listing
+// ----------------------------------------------
 
-      return {
-        allowed: true,
-        code: AuthorizationDecisionCode.ALLOWED,
-        reason: "Tenant owner may delete all tenant listings",
-      };
-    }
+if (action === Action.DELETE) {
+  if (identity.membershipRole !== MembershipRole.OWNER) {
+    return {
+      allowed: false,
+      code: AuthorizationDecisionCode.MEMBERSHIP_ROLE_DENIED,
+      reason: "Only tenant owners may delete listings",
+    };
+  }
+
+  if (!resourceOwnerId) {
+    return {
+      allowed: false,
+      code: AuthorizationDecisionCode.OWNERSHIP_DENIED,
+      reason: "Resource owner is required for this action",
+    };
+  }
+
+  if (resourceOwnerId !== identity.userId) {
+    return {
+      allowed: false,
+      code: AuthorizationDecisionCode.OWNERSHIP_DENIED,
+      reason: "Tenant owner may only delete their own listings",
+    };
+  }
+
+  return {
+    allowed: true,
+    code: AuthorizationDecisionCode.ALLOWED,
+    reason: "Tenant owner may delete their own listing",
+  };
+}
 
     // ----------------------------------------------
     // PUBLISH: OWNER only
