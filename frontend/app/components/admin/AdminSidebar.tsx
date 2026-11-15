@@ -13,6 +13,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { href: "/admin", label: "Dashboard", icon: "📊", permission: "dashboard:view" },
+  { href: "/admin/listings", label: "Listings", icon: "🏠", permission: "listings:view" },
   { href: "/admin/bookings", label: "Bookings", icon: "📅", permission: "dashboard:view" },
   { href: "/admin/analytics", label: "Analytics", icon: "📈", permission: "dashboard:view" },
   { href: "/admin/reports", label: "Reports", icon: "📝", permission: "dashboard:view" },
@@ -65,6 +66,7 @@ export default function AdminSidebar() {
             >
               <span>{item.icon}</span>
               <span>{item.label}</span>
+              
             </Link>
           );
         })}

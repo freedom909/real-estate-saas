@@ -13,6 +13,8 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/owner", label: "Dashboard", icon: "🏠" },
   { href: "/owner/bookings", label: "Bookings", icon: "📅" },
+  { href: "/owner/reservations", label: "Reservations", icon: "📅" },
+    { href: "/host/calendar", label: "Calendar", icon: "📅" },
   { href: "/owner/listings", label: "My Listings", icon: "🏡" },
   { href: "/owner/analytics", label: "Analytics", icon: "📈" },
   { href: "/owner/profile", label: "My Profile", icon: "👤" },

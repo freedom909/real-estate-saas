@@ -29,6 +29,7 @@ import { ListingStatus } from "@/core/listing/domain/value-objects/listing.statu
 import { SuspendListingUseCase } from "@/core/listing/application/usecase/SuspendListing.usecase";
 import { UnpublishListingUseCase } from "@/core/listing/application/usecase/unpublish.usecase";
 import { PublishListingUseCase } from "@/core/listing/application/usecase/publishListing.usecase";
+import { DeleteListingUseCase } from "@/core/listing/application/usecase/deleteListing.usecase";
 
 async function getAuthorizedListing(
   context: any,
@@ -271,6 +272,18 @@ export const resolvers = {
       );
     },
 
+    deleteListing:async (_: any, { id }: { id: string }, context: any) => {
+      const tenantId = context.user.tenantId;
+      if (!tenantId) {
+        throw new Error("Active tenant is required");
+      }
+
+      const useCase = container.resolve<DeleteListingUseCase>(
+          TOKENS_LISTING.usecase.deleteListingUseCase
+        );
+
+      return useCase.execute(id, tenantId);
+    },
     // =========================
     // Publish Listing
     // OWNER only

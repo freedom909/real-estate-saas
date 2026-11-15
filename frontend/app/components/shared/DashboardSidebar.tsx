@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "../../store/auth.store";
+import { useTenantStore } from "@/app/store/tenant.store";
 
 export interface NavItem {
   href: string;
@@ -39,6 +40,27 @@ export default function DashboardSidebar({
 }: DashboardSidebarProps) {
   const pathname = usePathname();
   const user = useAuthStore((s) => s.user);
+  const activeTenantId = useTenantStore((s) => s.activeTenantId);
+const availableTenants = useTenantStore((s) => s.availableTenants);
+
+const membershipRole = availableTenants.find(
+  (tenant) => tenant.id === activeTenantId
+)?.membershipRole;
+
+const canViewCalendar =
+  ["ADMIN", "SUPER_ADMIN"].includes(user?.role ?? "") ||
+  ["HOST", "OWNER"].includes(membershipRole ?? "");
+
+const calendarItem: NavItem = {
+  href: "/host/calendar",
+  label: "Calendar",
+  icon: "📅",
+};
+
+const visibleNavItems =
+  canViewCalendar && !navItems.some((item) => item.href === calendarItem.href)
+    ? [...navItems, calendarItem]
+    : navItems;
   const accent = ACCENT_MAP[accentColor] || ACCENT_MAP.blue;
 
   return (
@@ -74,7 +96,7 @@ export default function DashboardSidebar({
 
       {/* Navigation */}
       <nav className="space-y-1 flex-1">
-        {navItems.map((item) => {
+        {visibleNavItems.map((item) => {
           const isActive = pathname === item.href || (item.href !== backHref && pathname.startsWith(item.href + "/"));
           return (
             <Link

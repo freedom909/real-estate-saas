@@ -14,6 +14,8 @@ export { hasMinRole };
 export type Permission =
   // Dashboard
   | "dashboard:view"
+  // Listings
+  | "listings:view"
   // Admin Users
   | "admin_users:view"
   | "admin_users:create"
@@ -44,6 +46,16 @@ const ROLE_PERMISSIONS: Record<string, Permission[]> = {
     "profile:update",
   ],
   [Role.ADMIN]: [
+     "listings:view",
+    "admin_users:view",
+    "admin_users:create",
+    "admin_users:update",
+    "users:create",
+    "users:update",
+    "users:deactivate",
+    "audit_logs:create",
+    "settings:view",
+    "settings:update",
     "admin_users:view",
     "admin_users:create",
     "admin_users:update",

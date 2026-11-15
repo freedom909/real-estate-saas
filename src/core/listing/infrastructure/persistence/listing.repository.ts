@@ -200,7 +200,14 @@ async create(listing: Listing): Promise<Listing> {
         where: { id },
         transaction,
       },
+      
     );
+
+
+const saved = await this.model.findByPk(id, {
+  transaction,
+});
+
 
     if (affectedCount === 0) {
       await transaction.rollback();

@@ -1,3 +1,6 @@
+// =========================
+// Admin Listing Detail Page
+// =========================
 "use client";
 
 import { useMutation, useQuery } from "@apollo/client/react";
@@ -15,7 +18,7 @@ type Listing = {
   description: string;
   
   pricePerNight: number;
-  pictures: { objectKey: string; sortOrder: number }[];
+  pictures: { objectKey: string;url: string; sortOrder: number }[];
   numOfBeds: number;
   numOfBathrooms: number;
   numOfRooms: number;
@@ -334,7 +337,7 @@ function AdminListingDetailContent({
                 {listing.pictures.map((p, i) => (
                   <img
                     key={i}
-                    src={p.objectKey}
+                    src={p.url}
                     alt={`${listing.title} ${i + 1}`}
                     className="w-full h-32 object-cover rounded-lg border"
                   />

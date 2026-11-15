@@ -21,6 +21,8 @@ export const GET_LISTING = gql`
       }
       numOfBeds
       numOfCustomers
+      numOfBathrooms
+      numOfRooms
       isFeatured
       status
     }

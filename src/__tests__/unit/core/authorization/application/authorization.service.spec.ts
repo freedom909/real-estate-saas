@@ -1,9 +1,9 @@
-﻿import { AuthorizationService } from "../authorization.service";
+﻿import { AuthorizationService } from "../../../../../core/authorization/application/authorization.service";
 import {
   AuthorizationDecisionCode,
-} from "../../domain/authorizationDecision";
-import { Action } from "../../domain/action";
-import { Resource } from "../../domain/resource";
+} from "../../../../../core/authorization/domain/authorizationDecision";
+import { Action } from "../../../../../core/authorization/domain/action";
+import { Resource } from "../../../../../core/authorization/domain/resource";
 import {
   GlobalRole,
   MembershipRole,

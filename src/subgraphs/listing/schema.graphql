@@ -190,10 +190,12 @@ id: ID! @external
 # -----------------------------------
 type Mutation {
   uploadImages(files: [Upload!]!, listingId: ID!): [Picture!]!
-
+ 
   createListing(input: CreateListingInput!): Listing!
 
   updateListing(input: UpdateListingInput!): Listing!
+
+  deleteListing(id: ID!): Listing!
 
   # Listing publication management
   publishListing(id: ID!): Listing!

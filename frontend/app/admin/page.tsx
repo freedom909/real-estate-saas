@@ -45,6 +45,7 @@ function AdminDashboardContent() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold">Dashboard</h1>
         <p className="text-sm text-gray-500">Welcome back! Here&apos;s what&apos;s happening.</p>
+        
       </div>
 
       {/* Quick Actions */}

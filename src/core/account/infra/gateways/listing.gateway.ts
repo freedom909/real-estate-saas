@@ -38,7 +38,7 @@ export class ListingGateway extends BaseGateway {
         id
         ownerId
         title
-        price
+        price: pricePerNight
         numOfBeds
         numOfCustomers
         numOfRooms
@@ -53,7 +53,7 @@ export class ListingGateway extends BaseGateway {
         id
         ownerId
         title
-        price
+        price: pricePerNight
         numOfBeds
         numOfCustomers
         numOfRooms
