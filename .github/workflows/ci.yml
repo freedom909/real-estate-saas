@@ -108,6 +108,8 @@ jobs:
           else
             npm install --no-audit --no-fund
           fi
+      - name: Frontend unit tests (Vitest)
+        run: npm test
 
       - name: Frontend lint (non-blocking until repo lint debt is cleared)
         continue-on-error: true
