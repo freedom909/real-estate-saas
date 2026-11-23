@@ -10,405 +10,745 @@
  * Run: npx jest src/__tests__/integration/calendar-booking-rules.integration.test.ts --no-cache
  */
 
+
+
+/**
+ * Integration tests for Calendar and Booking rules.
+ *
+ * Uses a real temporary SQLite database.
+ * No production MySQL connection.
+ *
+ * Booking creation uses:
+ * - Real BookingModel
+ * - Real SequelizeBookingRepository
+ * - Real CalendarRepository
+ * - Real Sequelize transaction + AsyncLocalStorage
+ */
+
 process.env.TZ = "UTC";
 
 import "reflect-metadata";
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, jest } from "@jest/globals";
+
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  beforeAll,
+  afterAll,
+  afterEach,
+  jest,
+} from "@jest/globals";
+
 import { Sequelize } from "sequelize";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-// ── Mocks (same pattern as booking-flow.integration.test.ts) ─────────────────
-jest.mock("@/modules/tokens/booking.tokens", () => ({
-  TOKENS_BOOKING: {
-    repository: { bookingRepository: Symbol("BookingRepository") },
-    gateway: { listingGateway: Symbol("ListingGateway") },
-    acl: { calendarClient: Symbol("CalendarClient") },
-  },
-}));
+import {
+  initBookingModel,
+  BookingModel,
+} from "@/core/booking/infrastructure/models/booking.model";
 
-jest.mock("@/modules/tokens/event.bus.token", () => ({
-  TOKENS_EVENT_BUS: { eventBus: Symbol("EventBus") },
-}));
+import {
+  initCalendarSlotModel,
+  CalendarSlotModel,
+} from "@/core/calendar/infrastructure/models/calendar-slot.model";
 
-jest.mock("@/shared/eventbus/in-memory-event-bus", () => ({
-  InMemoryEventBus: class {},
-}));
+import { SequelizeBookingRepository } from "@/core/booking/infrastructure/repos/sequelizeBookingRepository";
 
-// ── Real code under test ─────────────────────────────────────────────────────
-import { initCalendarSlotModel, CalendarSlotModel } from "@/core/calendar/infrastructure/models/calendar-slot.model";
 import { CalendarRepository } from "@/core/calendar/infrastructure/persistence/calendar.repository";
-import { ReserveSlotUseCase } from "@/core/calendar/application/usecases/reserve-slot.usecase";
-import { ReleaseSlotUseCase } from "@/core/calendar/application/usecases/release-slot.usecase";
-import { SlotStatus } from "@/core/calendar/domain/value-objects/slot-status";
-import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
-import { BlockDatesUseCase } from "@/core/calendar/application/usecases/block-dates.usecase";
-import { BookingPricingService } from "@/core/booking/domain/service/booking-pricing.service";
 
-// ── Test DB setup (SQLite in-memory, single connection) ──────────────────────
+import { ReserveSlotUseCase } from "@/core/calendar/application/usecases/reserve-slot.usecase";
+
+import { ReleaseSlotUseCase } from "@/core/calendar/application/usecases/release-slot.usecase";
+
+import { BlockDatesUseCase } from "@/core/calendar/application/usecases/block-dates.usecase";
+
+import { SlotStatus } from "@/core/calendar/domain/value-objects/slot-status";
+
+import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
+
+import { Booking } from "@/core/booking/domain/entities/booking.entity";
+
+import { ITransactionManager } from "@/core/shared/domain/transaction/i-transaction-manager";
+
+import { runWithSequelizeTransaction } from "@/core/shared/infrastructure/transaction/sequelize-transaction-context";
+
+// ------------------------------------------------------------
+// SQLite test database
+// ------------------------------------------------------------
+
 let sequelize: Sequelize;
 let dbFile: string;
-let repo: CalendarRepository;
+
+let calendarRepository: CalendarRepository;
+let bookingRepository: SequelizeBookingRepository;
+
 let reserveUseCase: ReserveSlotUseCase;
 let releaseUseCase: ReleaseSlotUseCase;
 
-beforeAll(async () => {
-  // File-based SQLite: an in-memory DB shares ONE connection across the pool,
-  // which corrupts concurrent transactions ("cannot commit - no transaction is
-  // active"). A file DB with a single pooled connection serializes cleanly.
-  dbFile = path.join(os.tmpdir(), `calendar-rules-test-${Date.now()}-${process.pid}.sqlite`);
-  sequelize = new Sequelize({
-    dialect: "sqlite",
-    storage: dbFile,
-    logging: false,
-    pool: { max: 1, min: 0, idle: 10000 },
-  });
-  initCalendarSlotModel(sequelize);
-  await sequelize.sync({ force: true }); // creates calendar_slots + unique index uq_calendar_listing_date
-  repo = new CalendarRepository();
-  reserveUseCase = new ReserveSlotUseCase(repo);
-  releaseUseCase = new ReleaseSlotUseCase(repo);
-});
-
-afterAll(async () => {
-  await sequelize.close();
-  try {
-    fs.unlinkSync(dbFile);
-  } catch {
-    // ignore cleanup errors
-  }
-});
-
-beforeEach(async () => {
-  await CalendarSlotModel.destroy({ where: {}, truncate: true });
-});
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
 const LISTING = "listing-1";
+const TENANT = "tenant-1";
 
-function makeCalendarClient() {
-  // Real calendar behavior (same as production CalendarClient → calendar subgraph),
-  // minus the HTTP hop: delegates to the real Reserve/Release use cases over SQLite.
+const NIGHTLY_PRICE = 5000;
+
+function createTransactionManager(): ITransactionManager {
   return {
-    reserveSlot: jest.fn(async (input: { listingId: string; bookingId: string; checkIn: string; checkOut: string }) => {
-      return reserveUseCase.execute(input);
-    }),
-    releaseSlot: jest.fn(async (input: { bookingId: string; reason?: string }) => {
-      return releaseUseCase.execute(input);
-    }),
+    run<T>(work: () => Promise<T>): Promise<T> {
+      return sequelize.transaction(async (transaction) => {
+        return runWithSequelizeTransaction(transaction, work);
+      });
+    },
   };
 }
 
-function makeBookingUseCase(opts?: { failSave?: boolean }) {
-  const savedBookings: any[] = [];
-  const repoMock = {
-    save: jest.fn(async (b: any) => {
-      if (opts?.failSave) throw new Error("DB save failed");
-      savedBookings.push(b);
-    }),
-  };
-  const eventBus = { publish: jest.fn(async () => undefined) };
-
-  const calendarClient = makeCalendarClient();
-  
-  const listingGateway = {
-    getBookableListing: jest.fn<
-      (listingId: string) => Promise<{
-        id: string;
-        tenantId: string;
-        nightlyPrice: number;
-        isBookable: boolean;
-      } | null>
-    >().mockImplementation(async (listingId) => {
+function createListingGateway() {
+  return {
+    getBookableListing: jest.fn(async (listingId: string) => {
       if (listingId !== LISTING) {
         return null;
       }
 
       return {
         id: LISTING,
-        tenantId: "tenant-1",
-        nightlyPrice: 5000,
+        tenantId: TENANT,
+        nightlyPrice: NIGHTLY_PRICE,
         isBookable: true,
       };
     }),
   };
+}
 
+function createEventBus() {
+  return {
+    publish: jest.fn(async (_event: unknown) => undefined),
+  };
+}
+
+function makeBookingUseCase(eventBus = createEventBus()) {
   const useCase = new CreateBookingUseCase(
-    repoMock as any,
+    bookingRepository,
     eventBus as any,
-    listingGateway as any,
-    calendarClient as any,
-    new BookingPricingService() as any,
+    createListingGateway() as any,
+    calendarRepository,
+    createTransactionManager()
   );
-  return { useCase, repoMock, eventBus, calendarClient, savedBookings };
+
+  return {
+    useCase,
+    eventBus,
+  };
+}
+
+function bookingInput(
+  checkInDate = "2026-07-10",
+  checkOutDate = "2026-07-13"
+) {
+  return {
+    listingId: LISTING,
+    checkInDate,
+    checkOutDate,
+  };
 }
 
 async function slotsFor(checkIn: string, checkOut: string) {
-  return repo.findSlots(LISTING, new Date(checkIn), new Date(checkOut));
+  return calendarRepository.findSlots(
+    LISTING,
+    new Date(checkIn),
+    new Date(checkOut)
+  );
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// Scenario 1: Re-booking the same listing with overlapping dates must FAIL
-// ═════════════════════════════════════════════════════════════════════════════
-describe("Scenario 1: overlapping re-booking fails", () => {
-  it("second reservation with overlapping dates is rejected (check-then-act guard)", async () => {
+async function getSavedBookings() {
+  return BookingModel.findAll({
+    where: {
+      listingId: LISTING,
+    },
+  });
+}
+
+async function getCalendarRows() {
+  return CalendarSlotModel.findAll({
+    where: {
+      listingId: LISTING,
+    },
+    order: [["date", "ASC"]],
+  });
+}
+
+beforeAll(async () => {
+  // File-based SQLite avoids sharing an in-memory connection
+  // between concurrent transaction attempts.
+  dbFile = path.join(
+    os.tmpdir(),
+    `calendar-booking-rules-${Date.now()}-${process.pid}.sqlite`
+  );
+
+  sequelize = new Sequelize({
+    dialect: "sqlite",
+    storage: dbFile,
+    logging: false,
+    pool: {
+      max: 1,
+      min: 0,
+      idle: 10000,
+    },
+  });
+
+  initBookingModel(sequelize);
+  initCalendarSlotModel(sequelize);
+
+  await sequelize.sync({
+    force: true,
+  });
+
+  bookingRepository = new SequelizeBookingRepository();
+  calendarRepository = new CalendarRepository();
+
+  reserveUseCase = new ReserveSlotUseCase(calendarRepository);
+  releaseUseCase = new ReleaseSlotUseCase(calendarRepository);
+},30000);
+
+beforeEach(async () => {
+  await BookingModel.destroy({
+    where: {},
+    truncate: true,
+  });
+
+  await CalendarSlotModel.destroy({
+    where: {},
+    truncate: true,
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await sequelize.close();
+
+  try {
+    fs.unlinkSync(dbFile);
+  } catch {
+    // Ignore temporary SQLite cleanup errors.
+  }
+},30000);
+
+// ------------------------------------------------------------
+// Scenario 1: overlapping reservations
+// ------------------------------------------------------------
+
+describe("Scenario 1: overlapping reservations", () => {
+  it("rejects a second reservation with overlapping dates", async () => {
     const first = await reserveUseCase.execute({
-      listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13",
+      listingId: LISTING,
+      bookingId: "booking-A",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
     });
-    expect(first.reserved).toBe(3); // nights 10, 11, 12
+
+    expect(first.reserved).toBe(3);
 
     await expect(
       reserveUseCase.execute({
-        listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-12", checkOut: "2026-07-15",
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-12",
+        checkOut: "2026-07-15",
       })
     ).rejects.toThrow(/Some dates are unavailable/);
 
-    // Original reservation untouched, no orphan rows from the failed attempt
-    const slots = await repo.findAllByListing(LISTING);
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
     expect(slots).toHaveLength(3);
-    expect(slots.every((s) => s.status === SlotStatus.RESERVED && s.bookingId === "booking-A")).toBe(true);
+
+    expect(
+      slots.every(
+        (slot) =>
+          slot.status === SlotStatus.RESERVED &&
+          slot.bookingId === "booking-A"
+      )
+    ).toBe(true);
   });
 
-  it("exact same dates are rejected too", async () => {
-    await reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" });
-    await expect(
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-10", checkOut: "2026-07-13" })
-    ).rejects.toThrow(/Some dates are unavailable/);
-  });
-
-  it("partially overlapping range (starts inside) is rejected", async () => {
-    await reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" });
-    await expect(
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-11", checkOut: "2026-07-12" })
-    ).rejects.toThrow(/Some dates are unavailable/);
-  });
-
-  it("adjacent dates (new check-in on previous check-out day) are ALLOWED", async () => {
-    await reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" });
-    const adjacent = await reserveUseCase.execute({
-      listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-13", checkOut: "2026-07-15",
+  it("rejects exactly the same dates", async () => {
+    await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-A",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
     });
-    expect(adjacent.reserved).toBe(2); // nights 13, 14
-  });
 
-  it("blocked-by-host dates cannot be reserved", async () => {
-    // Host blocks the date through a BLOCKED slot row
-    const { CalendarSlot } = await import("@/core/calendar/domain/entities/calendar-slot");
-    await repo.saveAll([
-      CalendarSlot.create({ id: "slot-blocked", listingId: LISTING, date: new Date("2026-07-11"), status: SlotStatus.BLOCKED, blockedBy: "host-1" }),
-    ]);
     await expect(
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-12" })
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      })
     ).rejects.toThrow(/Some dates are unavailable/);
   });
 
-  it("end-to-end (CreateBookingUseCase): overlapping second booking fails and saves nothing", async () => {
+  it("rejects a partially overlapping range", async () => {
+    await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-A",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
+    });
+
+    await expect(
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-11",
+        checkOut: "2026-07-12",
+      })
+    ).rejects.toThrow(/Some dates are unavailable/);
+  });
+
+  it("allows adjacent dates", async () => {
+    await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-A",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
+    });
+
+    const adjacent = await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-B",
+      checkIn: "2026-07-13",
+      checkOut: "2026-07-15",
+    });
+
+    expect(adjacent.reserved).toBe(2);
+  });
+
+  it("does not allow host-blocked dates to be reserved", async () => {
+    const { CalendarSlot } = await import(
+      "@/core/calendar/domain/entities/calendar-slot"
+    );
+
+    await calendarRepository.saveAll([
+      CalendarSlot.create({
+        id: "slot-blocked",
+        listingId: LISTING,
+        date: new Date("2026-07-11"),
+        status: SlotStatus.BLOCKED,
+        blockedBy: "host-1",
+      }),
+    ]);
+
+    await expect(
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-A",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-12",
+      })
+    ).rejects.toThrow(/Some dates are unavailable/);
+  });
+
+  it("CreateBookingUseCase rejects an overlapping second booking", async () => {
     const a = makeBookingUseCase();
     const b = makeBookingUseCase();
 
     const bookingA = await a.useCase.execute(
-      { listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any,
+      bookingInput("2026-07-10", "2026-07-13"),
       { customerId: "guest-1" }
     );
+
     expect(bookingA).toBeTruthy();
 
     await expect(
       b.useCase.execute(
-        { listingId: LISTING, checkInDate: "2026-07-12", checkOutDate: "2026-07-15" } as any,
+        bookingInput("2026-07-12", "2026-07-15"),
         { customerId: "guest-2" }
       )
     ).rejects.toThrow(/Some dates are unavailable/);
 
-    // Only booking A exists; failed attempt saved nothing and left no slots
-    expect(b.savedBookings).toHaveLength(0);
-    const slots = await repo.findAllByListing(LISTING);
+    const savedBookings = await getSavedBookings();
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
+    expect(savedBookings).toHaveLength(1);
+    expect(savedBookings[0].id).toBe(bookingA.id);
+
     expect(slots).toHaveLength(3);
-    expect(slots.every((s) => s.bookingId === bookingA.id)).toBe(true);
+    expect(slots.every((slot) => slot.bookingId === bookingA.id)).toBe(true);
   });
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
-// Scenario 2: Two clients booking the same dates concurrently — only ONE wins
-// ═════════════════════════════════════════════════════════════════════════════
-describe("Scenario 2: concurrent double-booking — exactly one succeeds", () => {
-  it("DB unique index (listingId+date) rejects the second insert when the conflict check is raced", async () => {
-    // Simulate the check-then-act race window: BOTH requests pass findConflicts
-    // before either inserts. The unique index uq_calendar_listing_date must
-    // still prevent the double booking.
-    jest.spyOn(repo, "findConflicts").mockResolvedValue([]);
+// ------------------------------------------------------------
+// Scenario 2: concurrent double booking
+// ------------------------------------------------------------
+
+describe("Scenario 2: concurrent double booking", () => {
+  it("unique index prevents duplicate slots when conflict checks race", async () => {
+    jest.spyOn(calendarRepository, "findConflicts").mockResolvedValue([]);
 
     const attempts = await Promise.allSettled([
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" }),
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-10", checkOut: "2026-07-13" }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-A",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      }),
     ]);
 
-    const fulfilled = attempts.filter((a) => a.status === "fulfilled");
-    const rejected = attempts.filter((a) => a.status === "rejected");
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
+    expect(
+      attempts.filter((attempt) => attempt.status === "fulfilled")
+    ).toHaveLength(1);
 
-    // Exactly one set of slots exists, owned by the winner
-    const slots = await repo.findAllByListing(LISTING);
+    expect(
+      attempts.filter((attempt) => attempt.status === "rejected")
+    ).toHaveLength(1);
+
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
     expect(slots).toHaveLength(3);
-    const winnerBookingIds = new Set(slots.map((s) => s.bookingId));
-    expect(winnerBookingIds.size).toBe(1);
 
-    jest.restoreAllMocks();
+    expect(
+      new Set(slots.map((slot) => slot.bookingId)).size
+    ).toBe(1);
   });
 
-  it("concurrent reservations for the same dates (normal path): only one succeeds", async () => {
+  it("only one normal concurrent reservation succeeds", async () => {
     const attempts = await Promise.allSettled([
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" }),
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-10", checkOut: "2026-07-13" }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-A",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      }),
     ]);
-    expect(attempts.filter((a) => a.status === "fulfilled")).toHaveLength(1);
-    expect(attempts.filter((a) => a.status === "rejected")).toHaveLength(1);
 
-    const slots = await repo.findAllByListing(LISTING);
+    expect(
+      attempts.filter((attempt) => attempt.status === "fulfilled")
+    ).toHaveLength(1);
+
+    expect(
+      attempts.filter((attempt) => attempt.status === "rejected")
+    ).toHaveLength(1);
+
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
     expect(slots).toHaveLength(3);
   });
 
-  it("concurrent partially-overlapping ranges: no double-booked night", async () => {
+  it("concurrent partially overlapping ranges do not double-book a night", async () => {
     const attempts = await Promise.allSettled([
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" }),
-      reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-B", checkIn: "2026-07-12", checkOut: "2026-07-15" }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-A",
+        checkIn: "2026-07-10",
+        checkOut: "2026-07-13",
+      }),
+      reserveUseCase.execute({
+        listingId: LISTING,
+        bookingId: "booking-B",
+        checkIn: "2026-07-12",
+        checkOut: "2026-07-15",
+      }),
     ]);
-    expect(attempts.filter((a) => a.status === "fulfilled")).toHaveLength(1);
-    expect(attempts.filter((a) => a.status === "rejected")).toHaveLength(1);
 
-    // No night is reserved twice — every date has at most one row
-    const slots = await repo.findAllByListing(LISTING);
-    const dates = slots.map((s) => s.date.toISOString().slice(0, 10));
+    expect(
+      attempts.filter((attempt) => attempt.status === "fulfilled")
+    ).toHaveLength(1);
+
+    expect(
+      attempts.filter((attempt) => attempt.status === "rejected")
+    ).toHaveLength(1);
+
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
+    const dates = slots.map((slot) =>
+      slot.date instanceof Date
+        ? slot.date.toISOString().slice(0, 10)
+        : String(slot.date).slice(0, 10)
+    );
+
     expect(new Set(dates).size).toBe(dates.length);
   });
 
-  it("end-to-end (CreateBookingUseCase): two guests race for the same dates — one booking wins", async () => {
+  it("only one CreateBookingUseCase request wins a concurrent booking race", async () => {
     const a = makeBookingUseCase();
     const b = makeBookingUseCase();
 
     const attempts = await Promise.allSettled([
-      a.useCase.execute({ listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any, { customerId: "guest-1" }),
-      b.useCase.execute({ listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any, { customerId: "guest-2" }),
+      a.useCase.execute(
+        bookingInput("2026-07-10", "2026-07-13"),
+        { customerId: "guest-1" }
+      ),
+      b.useCase.execute(
+        bookingInput("2026-07-10", "2026-07-13"),
+        { customerId: "guest-2" }
+      ),
     ]);
 
-    const fulfilled = attempts.filter((a) => a.status === "fulfilled") as PromiseFulfilledResult<any>[];
-    const rejected = attempts.filter((a) => a.status === "rejected");
+    const fulfilled = attempts.filter(
+      (attempt): attempt is PromiseFulfilledResult<any> =>
+        attempt.status === "fulfilled"
+    );
+
+    const rejected = attempts.filter(
+      (attempt) => attempt.status === "rejected"
+    );
+
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
 
-    // Exactly one booking was saved
-    const savedCount = a.savedBookings.length + b.savedBookings.length;
-    expect(savedCount).toBe(1);
+    const savedBookings = await getSavedBookings();
 
-    // All 3 slots belong to the winning booking
+    expect(savedBookings).toHaveLength(1);
+
     const winnerId = fulfilled[0].value.id;
-    const slots = await repo.findAllByListing(LISTING);
+
+    expect(savedBookings[0].id).toBe(winnerId);
+
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
     expect(slots).toHaveLength(3);
-    expect(slots.every((s) => s.bookingId === winnerId && s.status === SlotStatus.RESERVED)).toBe(true);
+
+    expect(
+      slots.every(
+        (slot) =>
+          slot.bookingId === winnerId &&
+          slot.status === SlotStatus.RESERVED
+      )
+    ).toBe(true);
   });
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
-// Scenario 3: Slot reserved but booking save fails → calendar dates RELEASED
-// ═════════════════════════════════════════════════════════════════════════════
-describe("Scenario 3: booking save failure releases the calendar", () => {
-  it("reserved slots go back to AVAILABLE when the booking cannot be saved", async () => {
-    const { useCase, calendarClient } = makeBookingUseCase({ failSave: true });
+// ------------------------------------------------------------
+// Scenario 3: atomic Booking + Calendar transaction
+// ------------------------------------------------------------
 
-    await expect(
-      useCase.execute({ listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any, { customerId: "guest-1" })
-    ).rejects.toThrow("DB save failed");
+describe("Scenario 3: atomic Booking and Calendar transaction", () => {
+  it("rolls back Calendar reservation when Booking save fails", async () => {
+    const { useCase, eventBus } = makeBookingUseCase();
 
-    // Compensation ran: releaseSlot was called for the generated bookingId
-    expect(calendarClient.releaseSlot).toHaveBeenCalledTimes(1);
+    const originalSave = bookingRepository.save.bind(bookingRepository);
 
-    // The dates are free again: slots exist but are AVAILABLE and unowned
-    const slots = await slotsFor("2026-07-10", "2026-07-13");
-    expect(slots).toHaveLength(3);
-    expect(slots.every((s) => s.status === SlotStatus.AVAILABLE && s.bookingId === undefined)).toBe(true);
+    const saveSpy = jest
+      .spyOn(bookingRepository, "save")
+      .mockImplementation(async (booking: Booking) => {
+        await originalSave(booking);
+
+        // Simulate failure after the actual INSERT.
+        throw new Error("DB save failed");
+      });
+
+    try {
+      await expect(
+        useCase.execute(
+          bookingInput(),
+          { customerId: "guest-1" }
+        )
+      ).rejects.toThrow("DB save failed");
+    } finally {
+      saveSpy.mockRestore();
+    }
+
+    const savedBookings = await getSavedBookings();
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
+    // Both database operations must roll back.
+    expect(savedBookings).toHaveLength(0);
+    expect(slots).toHaveLength(0);
+
+    expect(eventBus.publish).not.toHaveBeenCalled();
   });
 
-  it("released dates can be booked by another guest immediately", async () => {
-    const failed = makeBookingUseCase({ failSave: true });
-    await expect(
-      failed.useCase.execute({ listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any, { customerId: "guest-1" })
-    ).rejects.toThrow("DB save failed");
+  it("allows another guest to book after a failed transaction", async () => {
+    const failed = makeBookingUseCase();
 
+    const originalSave = bookingRepository.save.bind(bookingRepository);
+
+    const saveSpy = jest
+      .spyOn(bookingRepository, "save")
+      .mockImplementation(async (booking: Booking) => {
+        await originalSave(booking);
+        throw new Error("DB save failed");
+      });
+
+    try {
+      await expect(
+        failed.useCase.execute(
+          bookingInput(),
+          { customerId: "guest-1" }
+        )
+      ).rejects.toThrow("DB save failed");
+    } finally {
+      saveSpy.mockRestore();
+    }
+
+    // The failed transaction must leave no Booking or Calendar rows.
+    expect(await getSavedBookings()).toHaveLength(0);
+    expect(await calendarRepository.findAllByListing(LISTING)).toHaveLength(0);
+
+    // A new guest can immediately book the same dates.
     const retry = makeBookingUseCase();
+
     const booking = await retry.useCase.execute(
-      { listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any,
+      bookingInput(),
       { customerId: "guest-2" }
     );
+
     expect(booking).toBeTruthy();
 
-    const slots = await slotsFor("2026-07-10", "2026-07-13");
-    expect(slots.every((s) => s.status === SlotStatus.RESERVED && s.bookingId === booking.id)).toBe(true);
+    const savedBookings = await getSavedBookings();
+    const slots = await calendarRepository.findAllByListing(LISTING);
+
+    expect(savedBookings).toHaveLength(1);
+    expect(savedBookings[0].id).toBe(booking.id);
+
+    expect(slots).toHaveLength(3);
+
+    expect(
+      slots.every(
+        (slot) =>
+          slot.status === SlotStatus.RESERVED &&
+          slot.bookingId === booking.id
+      )
+    ).toBe(true);
   });
 
-  it("event publishing failure does NOT release an already saved booking", async () => {
-    const { useCase, eventBus, calendarClient } = makeBookingUseCase();
-    eventBus.publish.mockRejectedValueOnce(new Error("event bus down"));
+  it("keeps Booking and Calendar committed when event publishing fails", async () => {
+    const eventBus = {
+      publish: jest.fn(async (_event: unknown) => {
+        throw new Error("event bus down");
+      }),
+    };
 
-    const booking = await useCase.execute(
-      { listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any,
-      { customerId: "guest-1" }
-    );
-    expect(booking).toBeTruthy();
-    expect(calendarClient.releaseSlot).not.toHaveBeenCalled();
+    const consoleErrorSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
 
-    const slots = await slotsFor("2026-07-10", "2026-07-13");
-    expect(slots.every((s) => s.status === SlotStatus.RESERVED && s.bookingId === booking.id)).toBe(true);
+    try {
+      const { useCase } = makeBookingUseCase(eventBus);
+
+      const booking = await useCase.execute(
+        bookingInput(),
+        { customerId: "guest-1" }
+      );
+
+      const savedBookings = await getSavedBookings();
+      const slots = await calendarRepository.findAllByListing(LISTING);
+
+      expect(savedBookings).toHaveLength(1);
+      expect(savedBookings[0].id).toBe(booking.id);
+
+      expect(slots).toHaveLength(3);
+
+      expect(
+        slots.every(
+          (slot) =>
+            slot.status === SlotStatus.RESERVED &&
+            slot.bookingId === booking.id
+        )
+      ).toBe(true);
+
+      expect(eventBus.publish).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy).toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 
-  it("if releaseSlot itself fails, the original save error still surfaces", async () => {
-    const { useCase, calendarClient } = makeBookingUseCase({ failSave: true });
-    calendarClient.releaseSlot.mockRejectedValueOnce(new Error("release exploded"));
+  it("does not save Booking when Calendar reservation fails", async () => {
+    await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-existing",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
+    });
+
+    const { useCase, eventBus } = makeBookingUseCase();
+
+    const saveSpy = jest.spyOn(bookingRepository, "save");
 
     await expect(
-      useCase.execute({ listingId: LISTING, checkInDate: "2026-07-10", checkOutDate: "2026-07-13" } as any, { customerId: "guest-1" })
-    ).rejects.toThrow("DB save failed");
-  });
-
-  it("nothing to release when reservation itself failed (no releaseSlot call)", async () => {
-    await reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" });
-
-    const { useCase, calendarClient, repoMock } = makeBookingUseCase();
-    await expect(
-      useCase.execute({ listingId: LISTING, checkInDate: "2026-07-11", checkOutDate: "2026-07-12" } as any, { customerId: "guest-2" })
+      useCase.execute(
+        bookingInput("2026-07-11", "2026-07-12"),
+        { customerId: "guest-2" }
+      )
     ).rejects.toThrow(/Some dates are unavailable/);
 
-    expect(calendarClient.releaseSlot).not.toHaveBeenCalled();
-    expect(repoMock.save).not.toHaveBeenCalled();
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(eventBus.publish).not.toHaveBeenCalled();
+
+    const savedBookings = await getSavedBookings();
+
+    expect(savedBookings).toHaveLength(0);
   });
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
-// Release mechanics (Scenario 3 support): ReleaseSlotUseCase updates existing rows
-// ═════════════════════════════════════════════════════════════════════════════
-describe("ReleaseSlotUseCase persistence", () => {
-  it("releasing an existing reservation updates rows back to AVAILABLE (not a re-insert)", async () => {
-    await reserveUseCase.execute({ listingId: LISTING, bookingId: "booking-A", checkIn: "2026-07-10", checkOut: "2026-07-13" });
+// ------------------------------------------------------------
+// ReleaseSlotUseCase persistence
+// ------------------------------------------------------------
 
-    const result = await releaseUseCase.execute({ bookingId: "booking-A", reason: "test" });
+describe("ReleaseSlotUseCase persistence", () => {
+  it("updates existing reservation rows back to AVAILABLE", async () => {
+    await reserveUseCase.execute({
+      listingId: LISTING,
+      bookingId: "booking-A",
+      checkIn: "2026-07-10",
+      checkOut: "2026-07-13",
+    });
+
+    const result = await releaseUseCase.execute({
+      bookingId: "booking-A",
+      reason: "test",
+    });
+
     expect(result.released).toBe(3);
 
     const slots = await slotsFor("2026-07-10", "2026-07-13");
-    expect(slots).toHaveLength(3); // rows still exist (updated, not duplicated)
-    expect(slots.every((s) => s.status === SlotStatus.AVAILABLE && s.bookingId === undefined)).toBe(true);
+
+    expect(slots).toHaveLength(3);
+
+    expect(
+      slots.every(
+        (slot) =>
+          slot.status === SlotStatus.AVAILABLE &&
+          !slot.bookingId
+      )
+    ).toBe(true);
   });
 
-  it("release is idempotent for unknown bookings", async () => {
-    const result = await releaseUseCase.execute({ bookingId: "ghost-booking" });
+  it("is idempotent for unknown bookings", async () => {
+    const result = await releaseUseCase.execute({
+      bookingId: "ghost-booking",
+    });
+
     expect(result.released).toBe(0);
   });
 });
 
+// ------------------------------------------------------------
+// BlockDatesUseCase atomic persistence
+// ------------------------------------------------------------
 
 describe("BlockDatesUseCase atomic persistence", () => {
   function makeBlockUseCase() {
-    return new BlockDatesUseCase(repo);
+    return new BlockDatesUseCase(calendarRepository);
   }
+
   async function createExistingSlot(input: {
     id: string;
     date: string;
@@ -428,12 +768,14 @@ describe("BlockDatesUseCase atomic persistence", () => {
 
   async function getRows() {
     return CalendarSlotModel.findAll({
-      where: { listingId: LISTING },
+      where: {
+        listingId: LISTING,
+      },
       order: [["date", "ASC"]],
     });
   }
 
-  it("blocks three consecutive dates and creates three BLOCKED rows", async () => {
+  it("blocks three consecutive dates", async () => {
     const result = await makeBlockUseCase().execute({
       listingId: LISTING,
       userId: "host-1",
@@ -470,20 +812,18 @@ describe("BlockDatesUseCase atomic persistence", () => {
 
     const rows = await getRows();
 
-    // The existing reservation must remain untouched.
-   const reserved = rows.find(
-  (row) => {
-    const date = row.date instanceof Date
-      ? row.date.toISOString().slice(0, 10)
-      : String(row.date).slice(0, 10);
+    const reserved = rows.find((row) => {
+      const date =
+        row.date instanceof Date
+          ? row.date.toISOString().slice(0, 10)
+          : String(row.date).slice(0, 10);
 
-    return date === "2026-08-11";
-  }
-);
+      return date === "2026-08-11";
+    });
+
     expect(reserved?.status).toBe(SlotStatus.RESERVED);
     expect(reserved?.bookingId).toBe("booking-1");
 
-    // No partial BLOCKED rows may be created.
     expect(rows.some((row) => row.status === SlotStatus.BLOCKED)).toBe(false);
   });
 
@@ -506,15 +846,15 @@ describe("BlockDatesUseCase atomic persistence", () => {
 
     const rows = await getRows();
 
-    const occupied = rows.find(
-  (row) => {
-    const date = row.date instanceof Date
-      ? row.date.toISOString().slice(0, 10)
-      : String(row.date).slice(0, 10);
+    const occupied = rows.find((row) => {
+      const date =
+        row.date instanceof Date
+          ? row.date.toISOString().slice(0, 10)
+          : String(row.date).slice(0, 10);
 
-    return date === "2026-08-11";
-  }
-);
+      return date === "2026-08-11";
+    });
+
     expect(occupied?.status).toBe(SlotStatus.OCCUPIED);
     expect(occupied?.bookingId).toBe("booking-2");
 
@@ -540,21 +880,24 @@ describe("BlockDatesUseCase atomic persistence", () => {
 
     const rows = await getRows();
 
-    const existing = rows.find(
-  (row) => {
-    const date = row.date instanceof Date
-      ? row.date.toISOString().slice(0, 10)
-      : String(row.date).slice(0, 10);
+    const existing = rows.find((row) => {
+      const date =
+        row.date instanceof Date
+          ? row.date.toISOString().slice(0, 10)
+          : String(row.date).slice(0, 10);
 
-    return date === "2026-08-11";
-  }
-);
+      return date === "2026-08-11";
+    });
+
     expect(existing?.status).toBe(SlotStatus.BLOCKED);
     expect(existing?.blockedBy).toBe("host-original");
-    expect(rows.some((row) => row.blockedBy === "host-another")).toBe(false);
+
+    expect(
+      rows.some((row) => row.blockedBy === "host-another")
+    ).toBe(false);
   });
 
-  it("can block existing AVAILABLE dates without creating duplicate rows", async () => {
+  it("blocks existing AVAILABLE dates without duplicate rows", async () => {
     await createExistingSlot({
       id: "available-slot",
       date: "2026-08-11",
@@ -576,15 +919,16 @@ describe("BlockDatesUseCase atomic persistence", () => {
     expect(rows.every((row) => row.status === SlotStatus.BLOCKED)).toBe(true);
     expect(rows.every((row) => row.blockedBy === "host-1")).toBe(true);
 
-    const existing = rows.find(
-  (row) => {
-    const date = row.date instanceof Date
-      ? row.date.toISOString().slice(0, 10)
-      : String(row.date).slice(0, 10);
+    const existing = rows.find((row) => {
+      const date =
+        row.date instanceof Date
+          ? row.date.toISOString().slice(0, 10)
+          : String(row.date).slice(0, 10);
 
-    return date === "2026-08-11";
-  }
-);
+      return date === "2026-08-11";
+    });
+
     expect(existing?.id).toBe("available-slot");
   });
 });
+
