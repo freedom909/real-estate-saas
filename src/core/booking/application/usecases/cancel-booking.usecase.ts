@@ -9,72 +9,83 @@ import { BookingCancelledEvent } from "../../domain/events/booking-cancelled.eve
 // ── Calendar Integration ──
 import { TOKENS_CALENDAR } from "@/modules/tokens/calendar.tokens";
 import { ReleaseSlotUseCase } from "@/core/calendar/application/usecases/release-slot.usecase";
+import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens";
+import { ITransactionManager } from "@/core/shared/domain/transaction/i-transaction-manager";
 
 @injectable()
 export class CancelBookingUseCase {
-
   constructor(
     @inject(TOKENS_BOOKING.repository.bookingRepository)
-    private bookingRepository:IBookingRepository,
+    private readonly bookingRepository: IBookingRepository,
 
     @inject(TOKENS_EVENT_BUS.eventBus)
-    private eventBus: IEventBus,
+    private readonly eventBus: IEventBus,
 
-    // ── Calendar: release slots on cancellation ──
     @inject(TOKENS_CALENDAR.usecase.releaseSlotUseCase)
-    private releaseSlotUseCase: ReleaseSlotUseCase
+    private readonly releaseSlotUseCase: ReleaseSlotUseCase,
+
+    @inject(TOKENS_SHARED.sequelizeTransactionManager)
+    private readonly transactionManager: ITransactionManager
   ) {}
 
-  async execute(
-    bookingId: string,
-    reason: string
-  ) {
-    const booking = await this.bookingRepository.findById(bookingId);
-
-    if (!booking) {
-      throw new Error("Booking not found");
+  async execute(bookingId: string, reason: string) {
+    if (!bookingId?.trim()) {
+      throw new Error("bookingId is required");
     }
 
-    try {
-      booking.cancel(reason);
-    } catch (err: any) {
-      if (booking.status === "CANCELLED") {
-        throw new Error("Booking is already cancelled");
-      }
-      if (booking.status === "COMPLETED") {
-        throw new Error("Cannot cancel a completed booking");
-      }
-      throw new Error(`Cannot cancel a booking in ${booking.status} status`);
-    }
+    // Booking cancellation and Calendar release must commit or rollback together.
+    const booking = await this.transactionManager.run(async () => {
+      // Lock the Booking row to prevent concurrent cancellation.
+      const currentBooking =
+        await this.bookingRepository.findByIdForUpdateById(bookingId);
 
-    await this.bookingRepository.save(booking);
+      if (!currentBooking) {
+        throw new Error("Booking not found");
+      }
 
-    // ── Calendar: release all reserved slots ──
-    try {
+      try {
+        currentBooking.cancel(reason);
+      } catch {
+        if (currentBooking.status === "CANCELLED") {
+          throw new Error("Booking is already cancelled");
+        }
+
+        if (currentBooking.status === "COMPLETED") {
+          throw new Error("Cannot cancel a completed booking");
+        }
+
+        throw new Error(
+          `Cannot cancel a booking in ${currentBooking.status} status`
+        );
+      }
+
+      // Save Booking inside the active SQL transaction.
+      await this.bookingRepository.save(currentBooking);
+
+      // Release Calendar RESERVED slots inside the same SQL transaction.
+      // Any failure must propagate and roll back the Booking update.
       await this.releaseSlotUseCase.execute({
-        bookingId: booking.id,
+        bookingId: currentBooking.id,
         reason,
       });
-    } catch (calendarError) {
-      // Log but don't fail the cancellation — calendar release is best-effort
-      console.error(
-        `⚠️ Failed to release calendar slots for booking ${bookingId}:`,
-        calendarError
-      );
-    }
 
-    await this.eventBus.publish(new BookingCancelledEvent(
-      booking.id,
-      booking.customerId,
-      booking.tenantId,
-      booking.listingId,
-      booking.price,
-      booking.dateRange.checkInDate,
-      booking.dateRange.checkOutDate,
-      reason,
-    ));
+      return currentBooking;
+    });
 
-return booking;
+    // Publish only after the SQL transaction has committed.
+    await this.eventBus.publish(
+      new BookingCancelledEvent(
+        booking.id,
+        booking.customerId,
+        booking.tenantId,
+        booking.listingId,
+        booking.price,
+        booking.dateRange.checkInDate,
+        booking.dateRange.checkOutDate,
+        reason
+      )
+    );
 
+    return booking;
   }
 }

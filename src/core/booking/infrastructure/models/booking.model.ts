@@ -1,13 +1,15 @@
-// FILE: src/subgraphs/booking/infrastructure/models/booking.model.ts
+// FILE: src/core/booking/infrastructure/models/booking.model.ts
+
+
 import {
   Model,
   DataTypes,
   Sequelize,
   Optional,
 } from "sequelize";
-import { BookingStatus } from "../../domain/value-objects/booking-status"; // Corrected import path
-import { BookingLifecycleStatus } from "../../domain/value-objects/booking-lifecycle.status";
 
+import { BookingStatus } from "../../domain/value-objects/booking-status";
+import { BookingLifecycleStatus } from "../../domain/value-objects/booking-lifecycle.status";
 
 export interface BookingAttributes {
   id: string;
@@ -18,13 +20,15 @@ export interface BookingAttributes {
   checkInDate: Date;
   checkOutDate: Date;
   price: number;
-  status: string;
+  status: BookingStatus;
+  bookingLifecycleStatus: BookingLifecycleStatus;
+
   createdAt?: Date;
   updatedAt?: Date;
+  canceledAt?: Date;
   confirmedAt?: Date;
   cancelReason?: string;
   completedAt?: Date;
-  bookingLifecycleStatus?: string;
 }
 
 type BookingCreationAttributes = Optional<
@@ -36,22 +40,26 @@ export class BookingModel
   extends Model<BookingAttributes, BookingCreationAttributes>
   implements BookingAttributes
 {
-  public reservationNumber!: string;
   public id!: string;
+  public reservationNumber!: string;
   public listingId!: string;
   public customerId!: string;
   public tenantId!: string;
+
   public checkInDate!: Date;
   public checkOutDate!: Date;
+
   public price!: number;
-  public status!: BookingStatus; 
+  public status!: BookingStatus;
+  public bookingLifecycleStatus!: BookingLifecycleStatus;
+
   public cancelReason?: string;
+  public canceledAt?: Date;
   public confirmedAt?: Date;
   public completedAt?: Date;
-  public bookingLifecycleStatus!: BookingLifecycleStatus;
+
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
-
 }
 
 export const initBookingModel = (sequelize: Sequelize) => {
@@ -60,23 +68,91 @@ export const initBookingModel = (sequelize: Sequelize) => {
       id: {
         type: DataTypes.STRING,
         primaryKey: true,
+        allowNull: false,
       },
-      reservationNumber: DataTypes.STRING,
-      listingId: DataTypes.STRING,
-      customerId: DataTypes.STRING,
-      tenantId: DataTypes.STRING,
-      checkInDate: DataTypes.DATE,
-      checkOutDate: DataTypes.DATE,
-      price: DataTypes.FLOAT,
-      status: DataTypes.STRING,
-      cancelReason: DataTypes.STRING,
-      confirmedAt: DataTypes.DATE,
-      bookingLifecycleStatus: DataTypes.STRING,
+
+      reservationNumber: {
+        type: DataTypes.STRING,
+        allowNull: false,
+      },
+
+      listingId: {
+        type: DataTypes.STRING,
+        allowNull: false,
+      },
+
+      customerId: {
+        type: DataTypes.STRING,
+        allowNull: false,
+      },
+
+      tenantId: {
+        type: DataTypes.STRING,
+        allowNull: false,
+      },
+
+      checkInDate: {
+        type: DataTypes.DATE,
+        allowNull: false,
+      },
+
+      checkOutDate: {
+        type: DataTypes.DATE,
+        allowNull: false,
+      },
+
+      price: {
+        type: DataTypes.DECIMAL(10, 2),
+        allowNull: false,
+        defaultValue: 1000,
+      },
+
+      // Use STRING in MySQL.
+      // Domain BookingStatus remains responsible for valid business values.
+      status: {
+        type: DataTypes.STRING,
+        allowNull: false,
+        defaultValue: BookingStatus.PENDING,
+      },
+
+      canceledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+
+      confirmedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+
+      cancelReason: {
+        type: DataTypes.STRING,
+        allowNull: true,
+      },
+
+      completedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+
+      // Keep lifecycle status separate from BookingStatus.
+      bookingLifecycleStatus: {
+        type: DataTypes.STRING,
+        allowNull: false,
+        defaultValue: BookingLifecycleStatus.UPCOMING,
+      },
     },
     {
       sequelize,
       tableName: "bookings",
       timestamps: true,
+      indexes: [
+        {
+          unique: true,
+          name: "uq_bookings_reservation_number",
+          fields: ["reservationNumber"],
+        },
+      ],
     }
   );
 

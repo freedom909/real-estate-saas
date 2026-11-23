@@ -10,13 +10,14 @@ export interface BookingProps {
   reservationNumber: string;
   listingId: string;
   customerId: string;
-  tenantId?: string;
+  tenantId: string;
   dateRange: DateRange;
   price: number;
   status: BookingStatus;
   lifecycleStatus: BookingLifecycleStatus;
   createdAt: Date;
   confirmedAt?: Date;
+  canceledAt?: Date;
   updatedAt?: Date;
   cancelReason?: string;
   completedAt?: Date;
@@ -92,18 +93,17 @@ export class Booking {
     this.props.updatedAt = new Date();
   }
 
-  cancel(reason: string): void {
-    BookingTransitionService.ensureTransition(
-      this.props.status,
-      BookingStatus.CANCELLED
-    );
+cancel(reason: string): void {
+  BookingTransitionService.ensureTransition(
+    this.props.status,
+    BookingStatus.CANCELLED
+  );
 
-    this.props.status =
-      BookingStatus.CANCELLED;
-
-    this.props.cancelReason = reason;
-    this.props.updatedAt = new Date();
-  }
+  this.props.status = BookingStatus.CANCELLED;
+  this.props.cancelReason = reason;
+  this.props.canceledAt = new Date();
+  this.props.updatedAt = new Date();
+}
 
   // ============================================================
   // Booking modification
@@ -151,7 +151,7 @@ export class Booking {
     return this.props.customerId;
   }
 
-  get tenantId(): string | undefined {
+  get tenantId(): string {
     return this.props.tenantId;
   }
 
@@ -189,6 +189,10 @@ export class Booking {
 
   get completedAt(): Date | undefined {
     return this.props.completedAt;
+  }
+
+  get canceledAt(): Date | undefined {
+    return this.props.canceledAt;
   }
 
   // ============================================================

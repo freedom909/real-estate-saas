@@ -59,7 +59,7 @@ export class BookingMapper {
       price: data.price,
       status: data.status,
       bookingLifecycleStatus: data.lifecycleStatus,
-
+      canceledAt: data.canceledAt,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
       confirmedAt: data.confirmedAt,

@@ -3,7 +3,7 @@
 import { injectable } from "tsyringe";
 import mongoose from "mongoose";
 
-import { ITransactionManager } from "../../application/transaction/i-transaction-manager";
+import { ITransactionManager } from "../../domain/transaction/i-transaction-manager";
 import { runWithMongoSession } from "./mongo-session-context";
 
 @injectable()

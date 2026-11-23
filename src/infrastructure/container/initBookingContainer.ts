@@ -1,24 +1,41 @@
+//src/infrastructure/container/initBookingContainer.ts
+
+
 import "reflect-metadata";
 import { container } from "tsyringe";
-import { Sequelize } from "sequelize";
 
-import { TOKENS_BOOKING } from "@/modules/tokens/booking.tokens";
+import { sequelize } from "@/infrastructure/config/seq";
+
 import { initBookingModel } from "@/core/booking/infrastructure/models/booking.model";
 import { BookingRegister } from "@/modules/container/booking.register";
+
 import { initCalendarSlotModel } from "@/core/calendar/infrastructure/models/calendar-slot.model";
 import registerCalendarDependencies from "@/modules/container/calendar.register";
 
-export async function initializeBookingContainer() {
-  const sequelize = new Sequelize(process.env.MYSQL_URI!, {
-    logging: false,
-  });
+import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens";
+import { SequelizeTransactionManager } from "@/core/shared/infrastructure/transaction/sequelize-transaction-manager";
 
+export async function initializeBookingContainer() {
+  // Initialize models with the shared Sequelize instance.
   initBookingModel(sequelize);
   initCalendarSlotModel(sequelize);
- // await sequelize.sync({ alter: true });
-  // ✅ register infra
-  container.register("Sequelize", { useValue: sequelize });
-  BookingRegister(); // Call the registration function to register all booking dependencies
-  registerCalendarDependencies(); // Calendar use cases needed by booking (e.g. ReleaseSlotUseCase)
-  return container; // ✅ 必须 return
+
+  // Register the shared Sequelize instance.
+  container.register("Sequelize", {
+    useValue: sequelize,
+  });
+
+  // Register the SQL transaction manager once.
+  // PaymentRegister may also register this token in another boot flow.
+  if (!container.isRegistered(TOKENS_SHARED.sequelizeTransactionManager)) {
+    container.registerSingleton(
+      TOKENS_SHARED.sequelizeTransactionManager,
+      SequelizeTransactionManager
+    );
+  }
+
+  BookingRegister();
+  registerCalendarDependencies();
+
+  return container;
 }

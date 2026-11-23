@@ -65,30 +65,31 @@ const listingGateway = {
   >(),
 };
 
-  const calendarClient = {
-    reserveSlot: jest.fn<
-      (input: {
-        listingId: string;
-        bookingId: string;
-        checkIn: string;
-        checkOut: string;
-      }) => Promise<void>
-    >().mockResolvedValue(undefined),
 
-    releaseSlot: jest.fn<
-      (input: {
-        bookingId: string;
-        reason: string;
-      }) => Promise<void>
-    >().mockResolvedValue(undefined),
-  };
+const calendarRepository = {
+  reserveRange: jest.fn<
+    (
+      listingId: string,
+      bookingId: string,
+      checkIn: Date,
+      checkOut: Date
+    ) => Promise<number>
+  >().mockResolvedValue(3),
+};
+
+const transactionManager = {
+  run: jest.fn(
+    async (work: () => Promise<unknown>) => work()
+  ),
+};
+
 
   return {
     repo,
     eventBus,
     listingGateway,
-    calendarClient,
-    savedBookings,
+    calendarRepository,
+    transactionManager,
   };
 }
 
@@ -105,9 +106,37 @@ describe("Booking creation flow (integration)", () => {
       mocks.repo as any,
       mocks.eventBus as any,
       mocks.listingGateway as any,
-      mocks.calendarClient as any
+      mocks.calendarRepository as any,
+      mocks.transactionManager as any,
     );
   });
+
+
+it("reserves calendar and saves booking inside the transaction", async () => {
+  mocks.listingGateway.getBookableListing.mockResolvedValue({
+    id: "listing-transaction",
+    tenantId: "tenant-1",
+    nightlyPrice: 1000,
+    isBookable: true,
+  });
+
+  const result = await useCase.execute(
+    {
+      listingId: "listing-transaction",
+      checkInDate: "2024-11-01",
+      checkOutDate: "2024-11-04",
+    },
+    { customerId: "customer-1" }
+  );
+
+  expect(mocks.transactionManager.run).toHaveBeenCalledTimes(1);
+  expect(mocks.calendarRepository.reserveRange).toHaveBeenCalledTimes(1);
+  expect(mocks.repo.save).toHaveBeenCalledTimes(1);
+  expect(mocks.eventBus.publish).toHaveBeenCalledTimes(1);
+
+  expect(result.price).toBe(3000);
+});
+
 
   it("3 nights at ¥5000/night → total ¥15000", async () => {
     mocks.listingGateway.getBookableListing.mockResolvedValue({

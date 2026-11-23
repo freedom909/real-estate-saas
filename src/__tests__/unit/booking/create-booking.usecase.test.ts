@@ -41,6 +41,7 @@ jest.mock("@/core/calendar/application/usecases/reserve-slot.usecase", () => ({
 }));
 
 import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
+import { BookingPricingService } from "@/core/booking/domain/service/booking-pricing.service";
 
 // ------------------------------------------------------
 // Mocks
@@ -69,23 +70,24 @@ const mockListingGateway = {
   >(),
 };
 
-const mockCalendarClient = {
-  reserveSlot: jest.fn<
-    (input: {
-      listingId: string;
-      bookingId: string;
-      checkIn: string;
-      checkOut: string;
-    }) => Promise<void>
-  >().mockResolvedValue(undefined),
 
-  releaseSlot: jest.fn<
-    (input: {
-      bookingId: string;
-      reason: string;
-    }) => Promise<void>
-  >().mockResolvedValue(undefined),
+const mockCalendarRepository = {
+  reserveRange: jest.fn<
+    (
+      listingId: string,
+      bookingId: string,
+      checkIn: Date,
+      checkOut: Date
+    ) => Promise<number>
+  >().mockResolvedValue(3),
 };
+
+const mockTransactionManager = {
+  run: jest.fn(
+    async (work: () => Promise<unknown>) => work()
+  ),
+};
+
 
 // ------------------------------------------------------
 // Test data
@@ -127,15 +129,21 @@ describe("CreateBookingUseCase", () => {
       isBookable: true,
     })
 
-    mockCalendarClient.reserveSlot.mockResolvedValue(undefined);
-    mockCalendarClient.releaseSlot.mockResolvedValue(undefined);
 
-    useCase = new CreateBookingUseCase(
-      mockRepo as any,
-      mockEventBus as any,
-      mockListingGateway as any,
-      mockCalendarClient as any
-    );
+mockCalendarRepository.reserveRange.mockResolvedValue(3);
+
+mockTransactionManager.run.mockImplementation(
+  async (work: () => Promise<unknown>) => work()
+);
+
+useCase = new CreateBookingUseCase(
+  mockRepo as any,
+  mockEventBus as any,
+  mockListingGateway as any,
+  mockCalendarRepository as any,
+  mockTransactionManager as any
+);
+
   });
 
   // ----------------------------------------------------
@@ -361,48 +369,48 @@ describe("CreateBookingUseCase", () => {
   // 6. Calendar reservation
   // ----------------------------------------------------
 
-  it("should reserve calendar slot on creation", async () => {
-    await useCase.execute(validInput, actor);
+it("should reserve calendar dates using the local repository", async () => {
+  await useCase.execute(validInput, actor);
 
-    expect(mockCalendarClient.reserveSlot).toHaveBeenCalledWith({
-  listingId: "listing-1",
-  bookingId: "test-uuid-123",
-  checkIn: "2024-06-01",
-  checkOut: "2024-06-04",
+  expect(mockCalendarRepository.reserveRange).toHaveBeenCalledTimes(1);
+
+  const [listingId, bookingId, checkIn, checkOut] =
+    mockCalendarRepository.reserveRange.mock.calls[0];
+
+  expect(listingId).toBe("listing-1");
+  expect(bookingId).toBe("test-uuid-123");
+  expect(checkIn.toISOString().slice(0, 10)).toBe("2024-06-01");
+  expect(checkOut.toISOString().slice(0, 10)).toBe("2024-06-04");
 });
-  });
 
-  it("should not save booking if calendar reservation fails", async () => {
-    mockCalendarClient.reserveSlot.mockRejectedValue(
-      new Error("Calendar service unavailable")
-    );
+it("should not save booking if calendar reservation fails", async () => {
+  mockCalendarRepository.reserveRange.mockRejectedValue(
+    new Error("Calendar reservation conflict")
+  );
 
-    await expect(
-      useCase.execute(validInput, actor)
-    ).rejects.toThrow("Calendar service unavailable");
+  await expect(
+    useCase.execute(validInput, actor)
+  ).rejects.toThrow("Calendar reservation conflict");
 
-    expect(mockRepo.save).not.toHaveBeenCalled();
+  expect(mockRepo.save).not.toHaveBeenCalled();
+  expect(mockEventBus.publish).not.toHaveBeenCalled();
+});
 
-    // Reservation did not succeed, so no release is necessary.
-    expect(mockCalendarClient.releaseSlot).not.toHaveBeenCalled();
-  });
+it("should propagate booking save failure from the transaction", async () => {
+  mockRepo.save.mockRejectedValue(
+    new Error("Database save failed")
+  );
 
-  it("should release calendar if booking save fails", async () => {
-    mockRepo.save.mockRejectedValue(
-      new Error("Database save failed")
-    );
+  await expect(
+    useCase.execute(validInput, actor)
+  ).rejects.toThrow("Database save failed");
 
-    await expect(
-      useCase.execute(validInput, actor)
-    ).rejects.toThrow("Database save failed");
+  expect(mockCalendarRepository.reserveRange).toHaveBeenCalledTimes(1);
+  expect(mockRepo.save).toHaveBeenCalledTimes(1);
+  expect(mockEventBus.publish).not.toHaveBeenCalled();
+  expect(mockTransactionManager.run).toHaveBeenCalledTimes(1);
+});
 
-    expect(mockCalendarClient.reserveSlot).toHaveBeenCalledTimes(1);
-
-    expect(mockCalendarClient.releaseSlot).toHaveBeenCalledWith({
-      bookingId: "test-uuid-123",
-      reason: "Booking creation failed",
-    });
-  });
 
   // ----------------------------------------------------
   // 7. Event publishing failure
@@ -424,8 +432,8 @@ describe("CreateBookingUseCase", () => {
       expect(mockRepo.save).toHaveBeenCalledTimes(1);
       expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
 
-      // Booking was already saved, so calendar must NOT be released.
-      expect(mockCalendarClient.releaseSlot).not.toHaveBeenCalled();
+expect(mockCalendarRepository.reserveRange).toHaveBeenCalledTimes(1);
+expect(mockTransactionManager.run).toHaveBeenCalledTimes(1);
     } finally {
       consoleErrorSpy.mockRestore();
     }

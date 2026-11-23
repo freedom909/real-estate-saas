@@ -1,3 +1,5 @@
+// src/core/booking/domain/repositories/i-booking.repository.ts
+
 import { Booking } from "../entities/booking.entity";
 import { BookingStatus } from "../value-objects/booking-status";
 
@@ -20,9 +22,13 @@ export interface BookingQuery {
 }
 
 
+
 export interface IBookingRepository {
-  findById(id: string): Promise<Booking | null>;
-  save(booking: Booking): Promise<void>;
+findById(id: string): Promise<Booking | null>;
+
+findByIdForUpdate(id: string,tenantId: string,): Promise<Booking | null>;
+findByIdForUpdateById(id: string): Promise<Booking | null>;
+save(booking: Booking): Promise<void>;
   findByTenantId(tenantId:string):Promise<Booking[] >;
   findLatestBookingByCustomerId(customerId:string):Promise<Booking|null>;
   findByCustomerId(customerId: string): Promise<Booking[]>;

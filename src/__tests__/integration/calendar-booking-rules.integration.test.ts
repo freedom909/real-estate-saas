@@ -43,6 +43,8 @@ import { ReserveSlotUseCase } from "@/core/calendar/application/usecases/reserve
 import { ReleaseSlotUseCase } from "@/core/calendar/application/usecases/release-slot.usecase";
 import { SlotStatus } from "@/core/calendar/domain/value-objects/slot-status";
 import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
+import { BlockDatesUseCase } from "@/core/calendar/application/usecases/block-dates.usecase";
+import { BookingPricingService } from "@/core/booking/domain/service/booking-pricing.service";
 
 // ── Test DB setup (SQLite in-memory, single connection) ──────────────────────
 let sequelize: Sequelize;
@@ -136,7 +138,8 @@ function makeBookingUseCase(opts?: { failSave?: boolean }) {
     repoMock as any,
     eventBus as any,
     listingGateway as any,
-    calendarClient as any
+    calendarClient as any,
+    new BookingPricingService() as any,
   );
   return { useCase, repoMock, eventBus, calendarClient, savedBookings };
 }
@@ -398,5 +401,190 @@ describe("ReleaseSlotUseCase persistence", () => {
   it("release is idempotent for unknown bookings", async () => {
     const result = await releaseUseCase.execute({ bookingId: "ghost-booking" });
     expect(result.released).toBe(0);
+  });
+});
+
+
+describe("BlockDatesUseCase atomic persistence", () => {
+  function makeBlockUseCase() {
+    return new BlockDatesUseCase(repo);
+  }
+  async function createExistingSlot(input: {
+    id: string;
+    date: string;
+    status: SlotStatus;
+    bookingId?: string;
+    blockedBy?: string;
+  }) {
+    return CalendarSlotModel.create({
+      id: input.id,
+      listingId: LISTING,
+      date: new Date(input.date),
+      status: input.status,
+      ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+      ...(input.blockedBy ? { blockedBy: input.blockedBy } : {}),
+    });
+  }
+
+  async function getRows() {
+    return CalendarSlotModel.findAll({
+      where: { listingId: LISTING },
+      order: [["date", "ASC"]],
+    });
+  }
+
+  it("blocks three consecutive dates and creates three BLOCKED rows", async () => {
+    const result = await makeBlockUseCase().execute({
+      listingId: LISTING,
+      userId: "host-1",
+      checkIn: "2026-08-10",
+      checkOut: "2026-08-13",
+    });
+
+    expect(result.blocked).toBe(3);
+
+    const rows = await getRows();
+
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.status === SlotStatus.BLOCKED)).toBe(true);
+    expect(rows.every((row) => row.blockedBy === "host-1")).toBe(true);
+    expect(rows.every((row) => !row.bookingId)).toBe(true);
+  });
+
+  it("rejects the entire block operation when a date is RESERVED", async () => {
+    await createExistingSlot({
+      id: "reserved-slot",
+      date: "2026-08-11",
+      status: SlotStatus.RESERVED,
+      bookingId: "booking-1",
+    });
+
+    await expect(
+      makeBlockUseCase().execute({
+        listingId: LISTING,
+        userId: "host-1",
+        checkIn: "2026-08-10",
+        checkOut: "2026-08-13",
+      })
+    ).rejects.toThrow();
+
+    const rows = await getRows();
+
+    // The existing reservation must remain untouched.
+   const reserved = rows.find(
+  (row) => {
+    const date = row.date instanceof Date
+      ? row.date.toISOString().slice(0, 10)
+      : String(row.date).slice(0, 10);
+
+    return date === "2026-08-11";
+  }
+);
+    expect(reserved?.status).toBe(SlotStatus.RESERVED);
+    expect(reserved?.bookingId).toBe("booking-1");
+
+    // No partial BLOCKED rows may be created.
+    expect(rows.some((row) => row.status === SlotStatus.BLOCKED)).toBe(false);
+  });
+
+  it("rejects the entire block operation when a date is OCCUPIED", async () => {
+    await createExistingSlot({
+      id: "occupied-slot",
+      date: "2026-08-11",
+      status: SlotStatus.OCCUPIED,
+      bookingId: "booking-2",
+    });
+
+    await expect(
+      makeBlockUseCase().execute({
+        listingId: LISTING,
+        userId: "host-1",
+        checkIn: "2026-08-10",
+        checkOut: "2026-08-13",
+      })
+    ).rejects.toThrow();
+
+    const rows = await getRows();
+
+    const occupied = rows.find(
+  (row) => {
+    const date = row.date instanceof Date
+      ? row.date.toISOString().slice(0, 10)
+      : String(row.date).slice(0, 10);
+
+    return date === "2026-08-11";
+  }
+);
+    expect(occupied?.status).toBe(SlotStatus.OCCUPIED);
+    expect(occupied?.bookingId).toBe("booking-2");
+
+    expect(rows.some((row) => row.status === SlotStatus.BLOCKED)).toBe(false);
+  });
+
+  it("does not overwrite an existing BLOCKED date or its original blockedBy", async () => {
+    await createExistingSlot({
+      id: "blocked-slot",
+      date: "2026-08-11",
+      status: SlotStatus.BLOCKED,
+      blockedBy: "host-original",
+    });
+
+    await expect(
+      makeBlockUseCase().execute({
+        listingId: LISTING,
+        userId: "host-another",
+        checkIn: "2026-08-10",
+        checkOut: "2026-08-13",
+      })
+    ).rejects.toThrow();
+
+    const rows = await getRows();
+
+    const existing = rows.find(
+  (row) => {
+    const date = row.date instanceof Date
+      ? row.date.toISOString().slice(0, 10)
+      : String(row.date).slice(0, 10);
+
+    return date === "2026-08-11";
+  }
+);
+    expect(existing?.status).toBe(SlotStatus.BLOCKED);
+    expect(existing?.blockedBy).toBe("host-original");
+    expect(rows.some((row) => row.blockedBy === "host-another")).toBe(false);
+  });
+
+  it("can block existing AVAILABLE dates without creating duplicate rows", async () => {
+    await createExistingSlot({
+      id: "available-slot",
+      date: "2026-08-11",
+      status: SlotStatus.AVAILABLE,
+    });
+
+    const result = await makeBlockUseCase().execute({
+      listingId: LISTING,
+      userId: "host-1",
+      checkIn: "2026-08-10",
+      checkOut: "2026-08-13",
+    });
+
+    expect(result.blocked).toBe(3);
+
+    const rows = await getRows();
+
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.status === SlotStatus.BLOCKED)).toBe(true);
+    expect(rows.every((row) => row.blockedBy === "host-1")).toBe(true);
+
+    const existing = rows.find(
+  (row) => {
+    const date = row.date instanceof Date
+      ? row.date.toISOString().slice(0, 10)
+      : String(row.date).slice(0, 10);
+
+    return date === "2026-08-11";
+  }
+);
+    expect(existing?.id).toBe("available-slot");
   });
 });

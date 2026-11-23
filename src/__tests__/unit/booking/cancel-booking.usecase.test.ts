@@ -1,3 +1,5 @@
+//src/__tests__/unit/booking/cancel-booking.usecase.test.ts
+
 import "reflect-metadata";
 import { describe, it, expect, beforeEach, jest } from "@jest/globals";
 
@@ -18,11 +20,17 @@ jest.mock("@/modules/tokens/calendar.tokens", () => ({
   },
 }));
 
+jest.mock("@/modules/tokens/shared.tokens", () => ({
+  TOKENS_SHARED: {
+    transactionManager: Symbol("TransactionManager"),
+    sequelizeTransactionManager: Symbol("SequelizeTransactionManager"),
+  },
+}));
+
 jest.mock("@/shared/eventbus/in-memory-event-bus", () => ({
   InMemoryEventBus: class {},
 }));
 
-// Mock the ReleaseSlotUseCase class itself to prevent decorator evaluation
 jest.mock("@/core/calendar/application/usecases/release-slot.usecase", () => ({
   ReleaseSlotUseCase: class {
     execute = jest.fn();
@@ -33,20 +41,25 @@ import { CancelBookingUseCase } from "@/core/booking/application/usecases/cancel
 import { Booking } from "@/core/booking/domain/entities/booking.entity";
 import { DateRange } from "@/core/booking/domain/value-objects/date-range.vo";
 
-function createConfirmedBooking(id: string = "booking-1"): Booking {
+function createConfirmedBooking(id = "booking-1"): Booking {
   const booking = Booking.rehydrate({
     id,
     listingId: "listing-1",
     customerId: "customer-1",
     tenantId: "tenant-1",
     reservationNumber: "reservation-1",
-    dateRange: new DateRange(new Date("2099-08-01"), new Date("2099-08-04")),
+    dateRange: new DateRange(
+      new Date("2099-08-01"),
+      new Date("2099-08-04")
+    ),
     price: 15000,
     status: "PENDING" as any,
     createdAt: new Date("2024-07-01"),
     lifecycleStatus: "UPCOMING" as any,
   });
+
   booking.confirm();
+
   return booking;
 }
 
@@ -55,41 +68,66 @@ describe("CancelBookingUseCase", () => {
   let mockBookingRepo: any;
   let mockEventBus: any;
   let mockReleaseSlotUseCase: any;
+  let mockTransactionManager: any;
 
   beforeEach(() => {
     jest.clearAllMocks();
+
     mockBookingRepo = {
-      findById: jest.fn(),
+      findByIdForUpdateById: jest.fn(),
       save: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
+
     mockEventBus = {
       publish: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
+
     mockReleaseSlotUseCase = {
-      execute: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      execute: jest.fn<() => Promise<any>>().mockResolvedValue({
+        released: 3,
+        bookingId: "booking-1",
+      }),
     };
+
+    // Simulate a transaction manager executing its callback.
+    mockTransactionManager = {
+      run: jest.fn(async (work: () => Promise<any>) => work()),
+    };
+
     useCase = new CancelBookingUseCase(
       mockBookingRepo,
       mockEventBus,
-      mockReleaseSlotUseCase
+      mockReleaseSlotUseCase,
+      mockTransactionManager
     );
   });
 
-  it("should cancel a confirmed booking", async () => {
+  it("should cancel a booking successfully", async () => {
     const booking = createConfirmedBooking();
-    mockBookingRepo.findById.mockResolvedValue(booking);
 
-    const result = await useCase.execute("booking-1", "change of plans");
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(booking);
 
-    expect(mockBookingRepo.findById).toHaveBeenCalledWith("booking-1");
+    const result = await useCase.execute(
+      "booking-1",
+      "change of plans"
+    );
+
+    expect(mockTransactionManager.run).toHaveBeenCalledTimes(1);
+
+    expect(
+      mockBookingRepo.findByIdForUpdateById
+    ).toHaveBeenCalledWith("booking-1");
+
     expect(mockBookingRepo.save).toHaveBeenCalledTimes(1);
+
     expect(result.status).toBe("CANCELLED");
     expect(result.toJSON().cancelReason).toBe("change of plans");
   });
 
-  it("should release calendar slots after cancellation", async () => {
+  it("should release Calendar slots inside the transaction", async () => {
     const booking = createConfirmedBooking();
-    mockBookingRepo.findById.mockResolvedValue(booking);
+
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(booking);
 
     await useCase.execute("booking-1", "no longer needed");
 
@@ -97,108 +135,110 @@ describe("CancelBookingUseCase", () => {
       bookingId: "booking-1",
       reason: "no longer needed",
     });
+
+    expect(mockTransactionManager.run).toHaveBeenCalledTimes(1);
   });
 
-  // it("should still cancel even if calendar release fails", async () => {
-  //   const booking = createConfirmedBooking();
-  //   mockBookingRepo.findById.mockResolvedValue(booking);
-  //   mockReleaseSlotUseCase.execute.mockRejectedValue(new Error("Calendar service down"));
+  it("should not publish the event if Calendar release fails", async () => {
+    const booking = createConfirmedBooking();
 
-  //   const result = await useCase.execute("booking-1", "urgent cancel");
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(booking);
 
-  //   expect(result.status).toBe("CANCELLED");
-  //   expect(mockBookingRepo.save).toHaveBeenCalledTimes(1);
-  //   expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
-  // });
-
-  it("should still cancel even if calendar release fails", async () => {
-  const booking = createConfirmedBooking();
-  mockBookingRepo.findById.mockResolvedValue(booking);
-
-  const consoleErrorSpy = jest
-    .spyOn(console, "error")
-    .mockImplementation(() => {});
-
-  mockReleaseSlotUseCase.execute.mockRejectedValue(
-    new Error("Calendar service down")
-  );
-
-  try {
-    const result = await useCase.execute(
-      "booking-1",
-      "urgent cancel"
+    mockReleaseSlotUseCase.execute.mockRejectedValue(
+      new Error("Calendar service down")
     );
 
-    // Booking cancellation must succeed
-    expect(result.status).toBe("CANCELLED");
+    await expect(
+      useCase.execute("booking-1", "urgent cancel")
+    ).rejects.toThrow("Calendar service down");
 
-    // Booking must be persisted
     expect(mockBookingRepo.save).toHaveBeenCalledTimes(1);
 
-    // BookingCancelledEvent must be published
-    expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
-
-    // Calendar release must have been attempted
-    expect(mockReleaseSlotUseCase.execute).toHaveBeenCalledWith({
-      bookingId: "booking-1",
-      reason: "urgent cancel",
-    });
-
-    // Failure must be logged
-    expect(consoleErrorSpy).toHaveBeenCalled();
-  } finally {
-    consoleErrorSpy.mockRestore();
-  }
-});
-  it("should publish BookingCancelledEvent", async () => {
-    const booking = createConfirmedBooking();
-    mockBookingRepo.findById.mockResolvedValue(booking);
-
-    await useCase.execute("booking-1", "test reason");
-
-    expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
-    const event = mockEventBus.publish.mock.calls[0][0];
-    expect(event).toBeDefined();
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
   });
 
-  it("should throw if booking not found", async () => {
-    mockBookingRepo.findById.mockResolvedValue(null);
+  it("should not save or publish if Booking is not found", async () => {
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(null);
+
+    await expect(
+      useCase.execute("nonexistent", "reason")
+    ).rejects.toThrow("Booking not found");
+
+    expect(mockBookingRepo.save).not.toHaveBeenCalled();
     expect(mockReleaseSlotUseCase.execute).not.toHaveBeenCalled();
-expect(mockBookingRepo.save).not.toHaveBeenCalled();
-expect(mockEventBus.publish).not.toHaveBeenCalled();
-    await expect(useCase.execute("nonexistent", "reason")).rejects.toThrow("Booking not found");
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
   });
 
-  it("should throw if booking is already cancelled", async () => {
+  it("should reject an already cancelled Booking", async () => {
     const booking = createConfirmedBooking();
     booking.cancel("first cancel");
-    mockBookingRepo.findById.mockResolvedValue(booking);
 
-    await expect(useCase.execute("booking-1", "second cancel")).rejects.toThrow(
-      "Booking is already cancelled"
-    );
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(booking);
+
+    await expect(
+      useCase.execute("booking-1", "second cancel")
+    ).rejects.toThrow("Booking is already cancelled");
+
+    expect(mockBookingRepo.save).not.toHaveBeenCalled();
+    expect(mockReleaseSlotUseCase.execute).not.toHaveBeenCalled();
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
   });
 
-  it("should throw if booking is completed", async () => {
-    const booking = createConfirmedBooking();
-    // Force completed status via rehydrate
+  it("should reject a completed Booking", async () => {
     const completedBooking = Booking.rehydrate({
       id: "booking-1",
       listingId: "listing-1",
       customerId: "customer-1",
       tenantId: "tenant-1",
       reservationNumber: "reservation-1",
-      dateRange: new DateRange(new Date("2099-08-01"), new Date("2099-08-04")),
+      dateRange: new DateRange(
+        new Date("2099-08-01"),
+        new Date("2099-08-04")
+      ),
       price: 15000,
       status: "COMPLETED" as any,
       createdAt: new Date("2024-07-01"),
       lifecycleStatus: "UPCOMING" as any,
       completedAt: new Date(),
     });
-    mockBookingRepo.findById.mockResolvedValue(completedBooking);
 
-    await expect(useCase.execute("booking-1", "too late")).rejects.toThrow(
-      "Cannot cancel a completed booking"
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(
+      completedBooking
     );
+
+    await expect(
+      useCase.execute("booking-1", "too late")
+    ).rejects.toThrow("Cannot cancel a completed booking");
+
+    expect(mockBookingRepo.save).not.toHaveBeenCalled();
+    expect(mockReleaseSlotUseCase.execute).not.toHaveBeenCalled();
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
+  });
+
+  it("should publish BookingCancelledEvent after successful transaction", async () => {
+    const booking = createConfirmedBooking();
+
+    mockBookingRepo.findByIdForUpdateById.mockResolvedValue(booking);
+
+    await useCase.execute("booking-1", "test reason");
+
+    expect(mockTransactionManager.run).toHaveBeenCalledTimes(1);
+    expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
+
+    const event = mockEventBus.publish.mock.calls[0][0];
+
+    expect(event).toBeDefined();
+  });
+
+  it("should not publish an event if the transaction fails", async () => {
+    mockTransactionManager.run.mockRejectedValue(
+      new Error("Database transaction failed")
+    );
+
+    await expect(
+      useCase.execute("booking-1", "transaction failure")
+    ).rejects.toThrow("Database transaction failed");
+
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
   });
 });
