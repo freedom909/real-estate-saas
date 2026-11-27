@@ -186,7 +186,7 @@ beforeAll(async () => {
 
   bookingRepository = new SequelizeBookingRepository();
   calendarRepository = new CalendarRepository();
-});
+}, 30000);
 
 beforeEach(async () => {
   await BookingModel.destroy({

@@ -1,231 +1,279 @@
+﻿
 "use client";
 
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  Suspense,
+} from "react";
+import { useMutation, useQuery } from "@apollo/client/react";
 import { useSearchParams } from "next/navigation";
-import { useQuery, useMutation } from "@apollo/client/react";
-import { GET_PAYMENT } from "@/app/graphql/payment/queries/payment";
-import { BOOKING_BY_ID } from "@/app/graphql/booking/queries/bookingById";
-import { CONFIRM_PAYMENT } from "@/app/graphql/payment/mutations/payment";
-import { useAuthStore } from "@/app/store/auth.store";
-import Navbar from "@/app/components/navbar";
-import StripeProvider from "../stripe-provider";
-import PaymentForm from "../payment-form";
-import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 
+import Navbar from "@/app/components/navbar";
+import { GET_PAYMENT } from "@/app/graphql/payment/queries/payment";
+import { CREATE_PAYPAY_PAYMENT } from "@/app/graphql/payment/mutations/payment";
+
+type PaymentPageState =
+  | "preparing"
+  | "creating"
+  | "redirecting"
+  | "error";
+interface PaymentQueryData {
+  payment: {
+    id: string;
+    bookingId: string;
+    status: string;
+  } | null;
+}
+
+interface PaymentQueryVariables {
+  id: string;
+}
+
+interface CreatePayPayPaymentData {
+  createPayPayPayment: {
+    paymentId: string;
+    merchantPaymentId: string;
+    redirectUrl: string;
+    status: string;
+  };
+}
+
+interface CreatePayPayPaymentVariables {
+  bookingId: string;
+}
 function PaymentPageContent() {
   const searchParams = useSearchParams();
+
   const paymentId = searchParams.get("paymentId");
-  const bookingId = searchParams.get("bookingId");
-  const { user } = useAuthStore();
+  const bookingIdFromUrl = searchParams.get("bookingId");
 
-  const [clientSecret, setClientSecret] = useState<string | null>(null);
-  const [creatingIntent, setCreatingIntent] = useState(false);
-  const [intentError, setIntentError] = useState<string | null>(null);
-  const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const startedRef = useRef(false);
 
-  const { data: paymentData, loading: paymentLoading } = useQuery<any>(GET_PAYMENT, {
-    variables: { id: paymentId },
-    skip: !paymentId,
+  const [pageState, setPageState] =
+    useState<PaymentPageState>("preparing");
+
+  const [message, setMessage] = useState(
+    "正在准备 PayPay 支付..."
+  );
+
+  const [createPayPayPayment] = useMutation<CreatePayPayPaymentData, CreatePayPayPaymentVariables>(
+    CREATE_PAYPAY_PAYMENT
+  );
+
+  // 兼容旧的支付历史记录链接。
+  // 如果 URL 已有 bookingId，则不需要再查询 Payment。
+  const {
+    data: paymentData,
+    loading: paymentLoading,
+    error: paymentError,
+  } = useQuery<PaymentQueryData, PaymentQueryVariables>(GET_PAYMENT, {
+    variables: { id: paymentId ?? "" },
+    skip: !paymentId || !!bookingIdFromUrl,
+    fetchPolicy: "network-only",
   });
 
-  const { data: bookingData, loading: bookingLoading } = useQuery<any>(BOOKING_BY_ID, {
-    variables: { id: bookingId },
-    skip: !bookingId,
-  });
+  const bookingId =
+    bookingIdFromUrl ||
+    paymentData?.payment?.bookingId || // プロパティ 'payment' は型 '{}' に存在しません。
+    "";
 
-  const [confirmPayment] = useMutation<any>(CONFIRM_PAYMENT);
-
-  const payment = paymentData?.payment || {}; // Property 'payment' does not exist on type '{}'.
-  const booking = bookingData?.booking || {}; // Property 'booking' does not exist on type '{}'.
-
-  useEffect(() => {
-    if (payment && payment.status === "PENDING" && !clientSecret && !creatingIntent) {
-      createPaymentIntent();
+  const startPayment = useCallback(async () => {
+    if (!bookingId || startedRef.current) {
+      return;
     }
-  }, [payment]);
 
-  const createPaymentIntent = async () => {
-    if (!payment) return;
-    setCreatingIntent(true);
-    setIntentError(null);
+    startedRef.current = true;
+    setPageState("creating");
+    setMessage("正在向 PayPay 创建支付订单...");
 
     try {
-      const res = await fetch("/api/payments/create-intent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          amount: payment.amount,
-          
-          paymentId: payment.id,
-          bookingId: payment.bookingId,
-        }),
+      const result = await createPayPayPayment({
+        variables: { bookingId },
       });
 
-      const data = await res.json();
 
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to create payment intent");
+      const response =
+        result.data?.createPayPayPayment; // プロパティ 'createPayPayPayment' は型 '{}' に存在しません。
+
+      if (!response?.paymentId) {
+        throw new Error(
+          "后端没有返回有效的 Payment ID"
+        );
       }
 
-      setClientSecret(data.clientSecret);
-    } catch (err: any) {
-      setIntentError(err.message || "Failed to initialize payment");
-    } finally {
-      setCreatingIntent(false);
-    }
-  };
+      if (!response.redirectUrl) {
+        throw new Error(
+          "PayPay 没有返回支付页面地址"
+        );
+      }
 
-  const handlePaymentSuccess = async () => {
-    setPaymentSuccess(true);
-    if (paymentId) {
+      let redirectUrl: URL;
+
       try {
-        await confirmPayment({ variables: { paymentId } });
-      } catch (err) {
-        console.error("Failed to confirm payment:", err);
+        redirectUrl = new URL(response.redirectUrl);
+      } catch {
+        throw new Error(
+          "PayPay 返回的支付地址无效"
+        );
       }
+
+      // 只允许 HTTPS 的 PayPay Cashier 地址。
+      const allowedHosts = [
+        "stg-www.sandbox.paypay.ne.jp",
+        "www.paypay.ne.jp",
+      ];
+
+      if (
+        redirectUrl.protocol !== "https:" ||
+        !allowedHosts.includes(redirectUrl.hostname) ||
+        !redirectUrl.pathname.startsWith("/app/cashier")
+      ) {
+        throw new Error(
+          "PayPay 返回的收银台地址不符合预期"
+        );
+      }
+
+      setPageState("redirecting");
+      setMessage(
+        "支付订单已创建，正在跳转到 PayPay..."
+      );
+
+      window.location.assign(redirectUrl.toString());
+    } catch (error: unknown) {
+      console.error(
+        "PayPay payment creation failed:",
+        error
+      );
+
+      startedRef.current = false;
+      setPageState("error");
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "创建 PayPay 支付订单失败，请稍后重试。"
+      );
     }
-  };
+  }, [bookingId, createPayPayPayment]);
 
-  const handlePaymentError = (error: string) => {
-    console.error("Payment error:", error);
-  };
+  useEffect(() => {
+    if (bookingId) {
+      void startPayment();
+    }
+  }, [bookingId, startPayment]);
 
-  const loading = paymentLoading || bookingLoading;
+  const waitingForBooking =
+    !bookingId && !!paymentId && paymentLoading;
 
-  if (!paymentId) {
-    return (
-      <>
-        <Navbar />
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">No payment specified</h2>
-            <p className="text-gray-500 mb-6">Please start from a booking or cart.</p>
-            <Link href="/bookings" className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-              View Bookings
-            </Link>
-          </div>
-        </div>
-      </>
+  const missingBooking =
+    !bookingId &&
+    !waitingForBooking &&
+    (
+      !paymentId ||
+      !!paymentError ||
+      !paymentData?.payment?.bookingId
     );
-  }
-
-  if (loading) {
-    return (
-      <>
-        <Navbar />
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-          <div className="animate-pulse text-gray-500">Loading payment details...</div>
-        </div>
-      </>
-    );
-  }
-
-  if (paymentSuccess) {
-    return (
-      <>
-        <Navbar />
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border p-8 text-center">
-            <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <span className="text-4xl text-green-600 font-bold">✓</span>
-            </div>
-            <h2 className="text-2xl font-bold text-green-800 mb-2">Payment Successful!</h2>
-            <p className="text-gray-600 mb-6">Your payment of ${payment?.amount.toFixed(2)} has been processed.</p>
-            <div className="space-y-3">
-              {booking && (
-                <Link
-                  href={`/bookings/${booking.id}`}
-                  className="block w-full py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition"
-                >
-                  View Booking
-                </Link>
-              )}
-              <Link
-                href="/payments"
-                className="block w-full py-3 border border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 transition"
-              >
-                Payment History
-              </Link>
-            </div>
-          </div>
-        </div>
-      </>
-    );
-  }
 
   return (
     <>
       <Navbar />
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-md">
-          {/* Payment Header */}
-          <div className="bg-white rounded-2xl shadow-sm border p-6 mb-4">
-            <h1 className="text-xl font-bold text-gray-900 mb-4">Complete Payment</h1>
 
-            {booking && (
-              <div className="flex gap-3 mb-4">
-                {booking.listing?.picture?.[0] && (
-                  <img
-                    src={booking.listing.picture[0]}
-                    alt={booking.listing.title}
-                    className="w-16 h-16 rounded-lg object-cover"
-                  />
-                )}
-                <div className="min-w-0">
-                  <p className="font-medium text-gray-900 truncate">{booking.listing?.title || "Untitled"}</p>
-                  <p className="text-sm text-gray-500">
-                    {new Date(booking.checkInDate).toLocaleDateString()} → {new Date(booking.checkOutDate).toLocaleDateString()}
-                  </p>
-                </div>
-              </div>
-            )}
+      <main className="min-h-screen bg-gray-50 px-4 py-12">
+        <div className="mx-auto max-w-lg rounded-xl bg-white p-8 shadow">
+          <h1 className="mb-6 text-2xl font-bold text-gray-900">
+            PayPay Payment
+          </h1>
 
-            <div className="flex justify-between items-center pt-4 border-t">
-              <span className="text-gray-600">Total</span>
-              <span className="text-2xl font-bold text-gray-900">${payment?.amount.toFixed(2)}</span>
+          {waitingForBooking && (
+            <p className="text-gray-600">
+              正在查询预约信息...
+            </p>
+          )}
+
+          {missingBooking && (
+            <div className="space-y-4">
+              <p className="text-red-600">
+                无法取得有效的预约编号。
+                请从预约详情页面重新进入支付。
+              </p>
+
+              <Link
+                href="/bookings"
+                className="inline-block rounded-lg bg-blue-600 px-5 py-3 text-white hover:bg-blue-700"
+              >
+                返回我的预约
+              </Link>
             </div>
-          </div>
+          )}
 
-          {/* Stripe Payment Form */}
-          <div className="bg-white rounded-2xl shadow-sm border p-6">
-            {intentError ? (
-              <div className="text-center">
-                <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <span className="text-3xl text-red-600">✕</span>
-                </div>
-                <h3 className="text-lg font-semibold text-gray-900 mb-2">Payment Initialization Failed</h3>
-                <p className="text-sm text-gray-500 mb-4">{intentError}</p>
-                <button
-                  onClick={createPaymentIntent}
-                  className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
+          {bookingId && (
+            <div className="space-y-5">
+              <div className="rounded-lg bg-gray-50 p-4">
+                <p className="text-sm text-gray-500">
+                  Booking ID
+                </p>
+
+                <p className="break-all font-medium text-gray-900">
+                  {bookingId}
+                </p>
+              </div>
+
+              <div
+                className={`rounded-lg border p-4 ${
+                  pageState === "error"
+                    ? "border-red-200 bg-red-50"
+                    : "border-blue-200 bg-blue-50"
+                }`}
+              >
+                <p
+                  className={
+                    pageState === "error"
+                      ? "font-medium text-red-900"
+                      : "font-medium text-blue-900"
+                  }
                 >
-                  Try Again
-                </button>
+                  {message}
+                </p>
               </div>
-            ) : creatingIntent || !clientSecret ? (
-              <div className="text-center py-8">
-                <div className="animate-spin h-8 w-8 border-4 border-blue-600 border-t-transparent rounded-full mx-auto mb-4" />
-                <p className="text-gray-500">Initializing secure payment...</p>
-              </div>
-            ) : (
-              <StripeProvider clientSecret={clientSecret}>
-                <PaymentForm
-                  amount={payment?.amount || 0}
-                  onSuccess={handlePaymentSuccess}
-                  onError={handlePaymentError}
-                />
-              </StripeProvider>
-            )}
-          </div>
 
-          {/* Back Link */}
-          <div className="text-center mt-4">
-            <Link href="/bookings" className="text-sm text-gray-500 hover:text-gray-700">
-              ← Back to bookings
+              {(pageState === "creating" ||
+                pageState === "redirecting") && (
+                <p className="text-sm text-gray-500">
+                  请稍候，不要关闭此页面。
+                </p>
+              )}
+
+              {pageState === "error" && (
+                <button
+                  type="button"
+                  onClick={() => void startPayment()}
+                  className="w-full rounded-lg bg-red-500 px-5 py-3 font-semibold text-white hover:bg-red-600"
+                >
+                  重试 PayPay 支付
+                </button>
+              )}
+
+              <p className="text-sm text-gray-500">
+                页面将跳转到 PayPay 官方收银台。
+                支付完成后，系统会向服务器验证真实支付结果。
+              </p>
+            </div>
+          )}
+
+          <div className="mt-8 border-t pt-5">
+            <Link
+              href="/bookings"
+              className="text-sm text-blue-600 hover:underline"
+            >
+              返回我的预约
             </Link>
           </div>
         </div>
-      </div>
+      </main>
     </>
   );
 }
@@ -234,12 +282,9 @@ export default function PaymentPage() {
   return (
     <Suspense
       fallback={
-        <>
-          <Navbar />
-          <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-            <div className="animate-pulse text-gray-500">Loading...</div>
-          </div>
-        </>
+        <div className="p-8 text-center text-gray-600">
+          Loading payment page...
+        </div>
       }
     >
       <PaymentPageContent />

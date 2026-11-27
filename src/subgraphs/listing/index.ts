@@ -1,3 +1,5 @@
+//src/subgraphs/listing/index.ts
+
 import "reflect-metadata"
 import dotenv from 'dotenv';
 dotenv.config();
@@ -41,6 +43,10 @@ import { initPictureModel } from "@/core/listing/infrastructure/models/picture.m
 import graphqlUploadExpress from "graphql-upload/graphqlUploadExpress.mjs";
 import { verifyInternalServiceRequest } from "@/infrastructure/auth/verifyInternalServiceRequest";
 import { initMongoContainer } from "@/infrastructure/container/initMongoContainer";
+import { AuthorizationIdentityProvider } from "@/core/authorization/application/authorizationIdentity.provider";
+import { registerTenantDependencies } from "@/modules/container/tenant.container";
+import { MembershipRepository } from "@/core/tenant/infrastructure/repos/membership.repo";
+import { TOKENS_TENANT } from "@/modules/tokens/tenant.tokens";
 
 console.log(TOKENS_LISTING.adapters.amenityAdapter);
 console.info("Listing subgraph configuration loaded");
@@ -63,30 +69,43 @@ const startApolloServer = async () => {
   try {
     console.info("Connecting to MySQL...");
 
-    await sequelize.authenticate();
+await sequelize.authenticate();
 
-    console.info("MySQL authenticated");
+console.info("MySQL authenticated");
 
-    // Create missing tables only. NEVER use { alter: true } here: auto-altering
-    // production schema at boot is destructive. Schema changes go through
-    // migrations (npm run db:migrate → migrations/run-migrations.ts).
-    await sequelize.sync();
-
-    console.info("MySQL schema synchronized");
-
-    // Clean up orphaned pictures
-    await sequelize.query(`
-      DELETE p FROM pictures p
-      LEFT JOIN listings l ON p.listingId = l.id
-      WHERE l.id IS NULL
-    `);
+// Database schema is managed separately.
+// Do not run sequelize.sync() during Subgraph startup.
 
     console.info("Orphaned pictures cleaned");
 
-    // MongoDB 接続（Membership/TenantModel など mongoose モデル用）。
-    // 未接続のままだと findOne() が buffering timeout で失敗する。
-    await initMongoContainer();
-    console.info("MongoDB connected (mongoose)");
+// 1. Connect MongoDB first
+await initMongoContainer();
+console.info("MongoDB connected (mongoose)");
+const membershipRepository =
+  container.resolve<MembershipRepository>(
+    TOKENS_TENANT.repos.membershipRepo
+  );
+
+const identityProvider =
+  container.resolve(AuthorizationIdentityProvider);
+
+console.log("[Authorization DI Check]", {
+  membershipRepositoryRegistered: Boolean(membershipRepository),
+  identityProviderRegistered: Boolean(identityProvider),
+});
+
+// 2. Register Tenant dependencies
+registerTenantDependencies(container);
+
+console.info("Tenant dependencies registered");
+
+// 3. Register Authorization Identity Provider
+container.registerSingleton(
+  AuthorizationIdentityProvider,
+  AuthorizationIdentityProvider
+);
+
+console.info("Authorization Identity Provider registered");
 
     const app = express();
     app.use(cors({ origin: ["http://localhost:3000", "http://localhost:3001"], credentials: true }));

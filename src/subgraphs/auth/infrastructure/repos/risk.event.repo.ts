@@ -1,7 +1,8 @@
 import { injectable, inject } from "tsyringe"
 import mongoose, { Model } from "mongoose"
 import SessionRepository from "./session.repo"
-
+import { TOKENS_AUTH } from "@/modules/tokens/auth.tokens";
+import { ISessionPort } from "../../domain/ports/session.port";
 import { RiskEventModel } from "../models/riskEvent.model"
 import { hash } from "@/infrastructure/utils/hash"
 import RiskEventEntity from "../../domain/risk.event"
@@ -13,6 +14,8 @@ export class RiskEventRepo {
     private model: Model<RiskEventModel>,
     @inject("SessionRepository")
     private sessionRepo: SessionRepository,
+    @inject(TOKENS_AUTH.ports.sessionPort)
+    private sessionService: ISessionPort,
   ) { }
   async create(data: Partial<RiskEventModel>) {
 
@@ -70,11 +73,8 @@ export class RiskEventRepo {
     sessionId?: string;
     userId: string;
   }) {
-    if (severity === "HIGH") {
-      // 🚨 直接封 session
-      if (sessionId) {
-        await this.sessionRepo.revokeSession(sessionId);
-      }
+    if (severity === "HIGH" && sessionId) {
+      await this.sessionService.revokeSession(userId, sessionId);
     }
     if (severity === "MEDIUM") {
       // ⚠️ 可以标记风险（比如需要二次验证）
@@ -116,15 +116,24 @@ export class RiskEventRepo {
     return lastEvent?.ip ?? null;
   }
 
-  async handleRefreshTokenReuse(data) {
-    const { familyId, reusedJti } = data;
+  async handleRefreshTokenReuse(data: {
+    familyId: string;
+    reusedJti: string;
+    userId: string;
+    sessionId: string;
+  }) {
+    const { familyId, reusedJti, userId, sessionId } = data;
 
-    // Reuse detected: kill the session and record the risk event.
-    await this.sessionRepo.revokeSession(data.sessionId);
+    if (!userId || !sessionId) {
+      throw new Error("userId and sessionId are required");
+    }
+
+    // Reuse detected: revoke the session and record the risk event.
+    await this.sessionService.revokeSession(userId, sessionId);
 
     await this.model.create({
       eventType: "TOKEN_REUSE",
-      userId: data.userId,
+      userId,
       severity: "HIGH",
       eventData: {
         reusedJti,

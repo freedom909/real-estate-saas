@@ -38,7 +38,7 @@ if [ -n "${DB_HOST:-}" ] && command -v mysqldump >/dev/null 2>&1; then
   export MYSQL_PWD="${DB_PASSWORD:-}"
   mysqldump -h "$DB_HOST" -P "${DB_PORT:-3306}" -u "${DB_USER:-root}" \
     --single-transaction --quick --routines --triggers \
-    "${DB_NAME:-nakano}" | gzip > "$BACKUP_DIR/mysql-$STAMP.sql.gz"
+    "${DB_NAME:-sendai}" | gzip > "$BACKUP_DIR/mysql-$STAMP.sql.gz"
   echo "[backup] mysql ok"
 else
   echo "[backup] SKIP mysql (DB_HOST or mysqldump missing)"

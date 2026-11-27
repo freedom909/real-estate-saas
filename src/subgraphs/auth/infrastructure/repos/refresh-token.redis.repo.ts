@@ -149,18 +149,69 @@ async save({
   }
 
   async revokeSession(userId: string, sessionId: string): Promise<void> {
-    const keys = await this.redis.keys("refresh:*");
-
-    for (const key of keys) {
-      const meta = await this.redis.hgetall(key);
-      if (
-        meta.userId === userId &&
-        meta.sessionId === sessionId
-      ) {
-        await this.redis.del(key);
-      }
-    }
+  
+  if (!userId || !sessionId) {
+    throw new Error("userId and sessionId are required");
   }
+
+  const userTokenSet = `user:${userId}:refreshTokens`;
+
+  // Read only this user's token index.
+  const hashes = await this.redis.smembers(userTokenSet);
+
+  const pipeline = this.redis.pipeline();
+  let commandCount = 0;
+
+  for (const h of hashes) {
+    const tokenKey = `refresh:${h}`;
+    const meta = await this.redis.hgetall(tokenKey);
+
+    // Remove stale user-index entries.
+    if (!meta.userId) {
+      pipeline.srem(userTokenSet, h);
+      commandCount += 1;
+      continue;
+    }
+
+    // Verify both ownership and session association.
+    if (
+      meta.userId !== userId ||
+      meta.sessionId !== sessionId
+    ) {
+      continue;
+    }
+
+    // Delete the token and both related indexes.
+    pipeline.del(tokenKey);
+    pipeline.srem(userTokenSet, h);
+    pipeline.srem(
+      `user:${userId}:devices:${meta.deviceId}`,
+      sessionId
+    );
+
+    commandCount += 3;
+  }
+
+  // Nothing to clean up is a successful idempotent result.
+  if (commandCount === 0) {
+    return;
+  }
+
+  const results = await pipeline.exec();
+
+  if (!results) {
+    throw new Error("Redis session revoke pipeline returned no results");
+  }
+
+  const failed = results.filter(([error]) => error !== null);
+
+  if (failed.length > 0) {
+    throw new Error(
+      `Redis session revoke failed for ${failed.length} command(s)`
+    );
+  }
+}
+
   
   
 /**

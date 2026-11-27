@@ -1,13 +1,13 @@
-/**
+﻿/**
  * Integration test for the payment creation flow.
- * Tests: CreatePaymentUseCase → Payment Entity → PaymentRepository
+ * Tests: CreatePaymentUseCase â†’ Payment Entity â†’ PaymentRepository
  *
  * Run: npx jest src/__tests__/integration/payment-flow.integration.test.ts --no-cache
  */
 import "reflect-metadata";
 import { describe, it, expect, beforeEach, jest } from "@jest/globals";
 
-// ── Mocks ──────────────────────────────────────────────────────────────────
+// â”€â”€ Mocks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 jest.mock("uuid", () => ({ v4: () => "test-payment-uuid-001" }));
 
 jest.mock("@/modules/tokens/payment.tokens", () => ({
@@ -37,7 +37,6 @@ jest.mock("@/modules/tokens/event.bus.token", () => ({
   TOKENS_EVENT_BUS: { eventBus: Symbol("EventBus") },
 }));
 
-// ── Imports ────────────────────────────────────────────────────────────────
 import { CreatePaymentUseCase } from "@/core/payment/application/usecase/create-payment.usecase";
 import { ProcessPaymentUseCase } from "@/core/payment/application/usecase/process-payment.usecase";
 import { ConfirmPaymentUseCase } from "@/core/payment/application/usecase/confirm-payment.usecase";
@@ -46,8 +45,15 @@ import { CancelPaymentUseCase } from "@/core/payment/application/usecase/cancel-
 import { FailPaymentUseCase } from "@/core/payment/application/usecase/fail-payment.usecase";
 import { PaymentStatus } from "@/core/payment/domain/value-object/payment.status";
 import { PaymentTransitionService } from "@/core/payment/domain/service/paymentTransition.service";
+import { PaymentProvider } from "@/core/payment/domain/entity/payment.entity";
 
-// ── Helpers ────────────────────────────────────────────────────────────────
+// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const mockTransactionManager = {
+  run: async <T>(work: () => Promise<T>): Promise<T> => {
+    return work();
+  },
+};
+
 function createMocks() {
   const savedPayments: any[] = [];
   const paymentRepo: any = {
@@ -56,11 +62,13 @@ function createMocks() {
     }),
     findById: jest.fn(),
     findByBookingId: jest.fn(),
-    findByCustomerId: jest.fn(),
+    findAllByBookingId: jest.fn<(...args: any[]) => Promise<any[]>>().mockResolvedValue([]),
     delete: jest.fn(),
   };
   const bookingRepo: any = {
     findById: jest.fn(),
+    findByIdForUpdate: jest.fn(),
+    findByCustomerId: jest.fn(),
   };
   const eventBus: any = { publish: jest.fn() };
   eventBus.publish.mockResolvedValue(undefined);
@@ -70,6 +78,8 @@ function createMocks() {
 function mockBooking(id: string, amount: number) {
   return {
     id,
+    customerId: "customer-1",
+    tenantId: "tenant-1",
     dateRange: {
       checkInDate: new Date("2024-07-01"),
       checkOutDate: new Date("2024-07-04"),
@@ -78,7 +88,7 @@ function mockBooking(id: string, amount: number) {
   };
 }
 
-// ── Tests ──────────────────────────────────────────────────────────────────
+// â”€â”€ Tests â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 describe("Payment creation flow (integration)", () => {
   let mocks: ReturnType<typeof createMocks>;
 
@@ -88,13 +98,43 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("CreatePaymentUseCase", () => {
+
+    it("allows the second payment attempt after one FAILED attempt", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+        mockBooking("booking-1", 15000)
+      );
+
+      mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+        { status: PaymentStatus.FAILED } as any,
+      ]);
+
+      const useCase = new CreatePaymentUseCase(
+        mocks.paymentRepo as any,
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+      const payment = await useCase.execute({
+        bookingId: "booking-1",
+        customerId: "customer-1",
+        tenantId: "tenant-1",
+        amount: 15000,
+      });
+
+      expect(payment.status).toBe(PaymentStatus.PENDING);
+      expect(payment.bookingId).toBe("booking-1");
+      expect(mocks.paymentRepo.save).toHaveBeenCalledTimes(1);
+    });
+
+
     it("creates a payment with PENDING status", async () => {
-      mocks.bookingRepo.findById.mockResolvedValue(mockBooking("booking-1", 15000));
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(mockBooking("booking-1", 15000));
       mocks.paymentRepo.findByBookingId.mockResolvedValue(null);
 
       const useCase = new CreatePaymentUseCase(
         mocks.paymentRepo as any,
-        mocks.bookingRepo as any
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       const payment = await useCase.execute({
@@ -111,12 +151,107 @@ describe("Payment creation flow (integration)", () => {
       expect(mocks.paymentRepo.save).toHaveBeenCalledTimes(1);
     });
 
-    it("rejects if booking not found", async () => {
-      mocks.bookingRepo.findById.mockResolvedValue(null);
+
+    it("allows the third payment attempt after two FAILED attempts", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+        mockBooking("booking-1", 15000)
+      );
+
+      mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+        { status: PaymentStatus.FAILED } as any,
+        { status: PaymentStatus.FAILED } as any,
+      ]);
 
       const useCase = new CreatePaymentUseCase(
         mocks.paymentRepo as any,
-        mocks.bookingRepo as any
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+      const payment = await useCase.execute({
+        bookingId: "booking-1",
+        customerId: "customer-1",
+        tenantId: "tenant-1",
+        amount: 15000,
+      });
+
+      expect(payment.status).toBe(PaymentStatus.PENDING);
+      expect(payment.bookingId).toBe("booking-1");
+      expect(mocks.paymentRepo.save).toHaveBeenCalledTimes(1);
+    });
+
+
+    it("rejects the fourth payment attempt after three FAILED attempts", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+        mockBooking("booking-1", 15000)
+      );
+
+      mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+        { status: PaymentStatus.FAILED } as any,
+        { status: PaymentStatus.FAILED } as any,
+        { status: PaymentStatus.FAILED } as any,
+      ]);
+
+      const useCase = new CreatePaymentUseCase(
+        mocks.paymentRepo as any,
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+      await expect(
+        useCase.execute({
+          bookingId: "booking-1",
+          customerId: "customer-1",
+          tenantId: "tenant-1",
+          amount: 15000,
+        })
+      ).rejects.toThrow(
+        "Maximum payment attempts reached. Manual intervention required."
+      );
+
+      expect(mocks.paymentRepo.save).not.toHaveBeenCalled();
+    });
+
+
+    it("rejects the fourth payment attempt after three FAILED attempts", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+        mockBooking("booking-1", 15000)
+      );
+
+      mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+        { status: PaymentStatus.FAILED } as any,
+        { status: PaymentStatus.FAILED } as any,
+        { status: PaymentStatus.FAILED } as any,
+      ]);
+
+      const useCase = new CreatePaymentUseCase(
+        mocks.paymentRepo as any,
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+      await expect(
+        useCase.execute({
+          bookingId: "booking-1",
+          customerId: "customer-1",
+          tenantId: "tenant-1",
+          amount: 15000,
+        })
+      ).rejects.toThrow(
+        "Maximum payment attempts reached. Manual intervention required."
+      );
+
+      expect(mocks.paymentRepo.save).not.toHaveBeenCalled();
+    });
+
+
+    it("rejects if booking not found", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(null);
+
+      const useCase = new CreatePaymentUseCase(
+        mocks.paymentRepo as any,
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       await expect(
@@ -129,13 +264,21 @@ describe("Payment creation flow (integration)", () => {
       ).rejects.toThrow("Booking not found");
     });
 
-    it("rejects if payment already exists for booking", async () => {
-      mocks.bookingRepo.findById.mockResolvedValue(mockBooking("booking-1", 15000));
-      mocks.paymentRepo.findByBookingId.mockResolvedValue({ id: "existing-payment" });
+    it("rejects if a payment attempt is already pending", async () => {
+      mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+        mockBooking("booking-1", 15000)
+      );
+
+      mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+        {
+          status: PaymentStatus.PENDING,
+        } as any,
+      ]);
 
       const useCase = new CreatePaymentUseCase(
         mocks.paymentRepo as any,
-        mocks.bookingRepo as any
+        mocks.bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       await expect(
@@ -145,12 +288,12 @@ describe("Payment creation flow (integration)", () => {
           tenantId: "tenant-1",
           amount: 15000,
         })
-      ).rejects.toThrow("Payment already exists");
+      ).rejects.toThrow("A payment attempt is already in progress");
     });
   });
 
   describe("ProcessPaymentUseCase", () => {
-    it("transitions PENDING → PROCESSING", async () => {
+    it("transitions PENDING â†’ PROCESSING", async () => {
       const payment = {
         id: "pay-1",
         bookingId: "booking-1",
@@ -188,13 +331,14 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("ConfirmPaymentUseCase", () => {
-    it("transitions PROCESSING → SUCCEEDED", async () => {
+    it("transitions PROCESSING â†’ SUCCEEDED", async () => {
       const payment = {
         id: "pay-1",
         bookingId: "booking-1",
         customerId: "customer-1",
         tenantId: "tenant-1",
         amount: 15000,
+        paymentProvider: PaymentProvider.MOCK,
         status: PaymentStatus.PROCESSING,
         succeed: jest.fn(),
         toJSON: () => ({ id: "pay-1", status: PaymentStatus.SUCCEEDED }),
@@ -239,7 +383,7 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("RefundPaymentUseCase", () => {
-    it("transitions SUCCEEDED → REFUNDED", async () => {
+    it("transitions SUCCEEDED â†’ REFUNDED", async () => {
       const payment = {
         id: "pay-1",
         status: PaymentStatus.SUCCEEDED,
@@ -265,7 +409,7 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("CancelPaymentUseCase", () => {
-    it("transitions PENDING → CANCELLED with reason", async () => {
+    it("transitions PENDING â†’ CANCELLED with reason", async () => {
       const payment = {
         id: "pay-1",
         status: PaymentStatus.PENDING,
@@ -290,7 +434,7 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("FailPaymentUseCase", () => {
-    it("transitions PROCESSING → FAILED", async () => {
+    it("transitions PROCESSING â†’ FAILED", async () => {
       const payment = {
         id: "pay-1",
         bookingId: "booking-1",
@@ -317,55 +461,110 @@ describe("Payment creation flow (integration)", () => {
   });
 
   describe("PaymentTransitionService", () => {
-    it("allows PENDING → PROCESSING", () => {
+    it("allows PENDING â†’ PROCESSING", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.PENDING, PaymentStatus.PROCESSING)
       ).not.toThrow();
     });
 
-    it("allows PENDING → CANCELLED", () => {
+    it("allows PENDING â†’ CANCELLED", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.PENDING, PaymentStatus.CANCELLED)
       ).not.toThrow();
     });
 
-    it("allows PROCESSING → SUCCEEDED", () => {
+    it("allows PROCESSING â†’ SUCCEEDED", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.PROCESSING, PaymentStatus.SUCCEEDED)
       ).not.toThrow();
     });
 
-    it("allows PROCESSING → FAILED", () => {
+    it("allows PROCESSING â†’ FAILED", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.PROCESSING, PaymentStatus.FAILED)
       ).not.toThrow();
     });
 
-    it("allows SUCCEEDED → REFUNDED", () => {
+    it("allows SUCCEEDED â†’ REFUNDED", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.SUCCEEDED, PaymentStatus.REFUNDED)
       ).not.toThrow();
     });
 
-    it("rejects PENDING → SUCCEEDED (must go through PROCESSING)", () => {
+it("rejects a new payment if a previous attempt SUCCEEDED", async () => {
+  mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+    mockBooking("booking-1", 15000)
+  );
+
+  mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+    { status: PaymentStatus.SUCCEEDED } as any,
+  ]);
+
+  const useCase = new CreatePaymentUseCase(
+    mocks.paymentRepo as any,
+    mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+  await expect(
+    useCase.execute({
+      bookingId: "booking-1",
+      customerId: "customer-1",
+      tenantId: "tenant-1",
+      amount: 15000,
+    })
+  ).rejects.toThrow("Payment has already succeeded");
+
+  expect(mocks.paymentRepo.save).not.toHaveBeenCalled();
+});
+
+    it("rejects PENDING â†’ SUCCEEDED (must go through PROCESSING)", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.PENDING, PaymentStatus.SUCCEEDED)
       ).toThrow("Invalid payment transition");
     });
 
-    it("rejects FAILED → anything", () => {
+    it("rejects FAILED â†’ anything", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.FAILED, PaymentStatus.SUCCEEDED)
       ).toThrow("Invalid payment transition");
     });
 
-    it("rejects REFUNDED → anything", () => {
+it("rejects a new payment if a previous attempt was REFUNDED", async () => {
+  mocks.bookingRepo.findByIdForUpdate.mockResolvedValue(
+    mockBooking("booking-1", 15000)
+  );
+
+  mocks.paymentRepo.findAllByBookingId.mockResolvedValue([
+    { status: PaymentStatus.REFUNDED } as any,
+  ]);
+
+  const useCase = new CreatePaymentUseCase(
+    mocks.paymentRepo as any,
+    mocks.bookingRepo as any,
+        mockTransactionManager as any,
+      );
+
+  await expect(
+    useCase.execute({
+      bookingId: "booking-1",
+      customerId: "customer-1",
+      tenantId: "tenant-1",
+      amount: 15000,
+    })
+  ).rejects.toThrow("Payment has already succeeded");
+
+  expect(mocks.paymentRepo.save).not.toHaveBeenCalled();
+});
+
+
+    it("rejects REFUNDED â†’ anything", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.REFUNDED, PaymentStatus.SUCCEEDED)
       ).toThrow("Invalid payment transition");
     });
 
-    it("rejects CANCELLED → anything", () => {
+    it("rejects CANCELLED â†’ anything", () => {
       expect(() =>
         PaymentTransitionService.ensureTransition(PaymentStatus.CANCELLED, PaymentStatus.SUCCEEDED)
       ).toThrow("Invalid payment transition");

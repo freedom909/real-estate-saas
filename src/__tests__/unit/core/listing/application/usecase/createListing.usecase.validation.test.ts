@@ -650,8 +650,8 @@ describe("CreateListingUseCase", () => {
 
     it("accepts valid amenity IDs", async () => {
       amenityAdapter.getValidIds.mockResolvedValue([
-        1,
-        2,
+  "1",
+  "2",
       ]);
 
       const result = await useCase.execute(
@@ -662,7 +662,7 @@ describe("CreateListingUseCase", () => {
 
       expect(
         amenityAdapter.getValidIds,
-      ).toHaveBeenCalledWith([1, 2]);
+      ).toHaveBeenCalledWith(["1", "2"]);
 
       expect(result).toEqual({
         id: "uuid-mock",
@@ -671,7 +671,7 @@ describe("CreateListingUseCase", () => {
 
     it("rejects invalid amenity IDs", async () => {
       amenityAdapter.getValidIds.mockResolvedValue([
-        1,
+         "1",
       ]);
 
       await expect(
@@ -904,8 +904,8 @@ describe("CreateListingUseCase", () => {
       ]);
 
       amenityAdapter.getValidIds.mockResolvedValue([
-        10,
-        20,
+        "10",
+        "20",
       ]);
 
       await useCase.execute(

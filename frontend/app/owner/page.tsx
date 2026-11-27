@@ -43,10 +43,25 @@ function OwnerDashboardContent() {
 
   return (
     <OwnerLayout>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold">Owner Dashboard</h1>
-        <p className="text-sm text-gray-500">Overview of your listings and bookings</p>
-      </div>
+
+<div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div>
+    <h1 className="text-2xl font-bold">Owner Dashboard</h1>
+    <p className="text-sm text-gray-500">
+      Overview of your listings and bookings
+    </p>
+  </div>
+
+  <Link
+    href="/owner/listings/"
+    className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 hover:shadow-lg transition-all"
+  >
+    <span>🏡</span>
+    <span>房源管理</span>
+    <span>→</span>
+  </Link>
+</div>
+
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
         <div className="bg-white rounded-xl shadow-sm p-6">

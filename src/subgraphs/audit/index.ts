@@ -32,7 +32,7 @@ registerAuditDependencies(container);
 
 async function bootstrap() {
 
-  await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/nakano');//
+  await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/sendai');//
  
   registerAuditDependencies(container);
   registerEventBus();

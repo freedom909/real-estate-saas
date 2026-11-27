@@ -24,6 +24,7 @@ type User = {
 interface Context {
   user?: {
     userId: string;
+    sessionId: string;
   };
 
   req: any;
@@ -37,8 +38,7 @@ interface AuthPayload {
 }
 
 const requireScope = (scopes: string[]) => (ctx: Context, fn: () => any) => {
-  // ã‚¹ã‚³ãƒ¼ãƒ—ãƒã‚§ãƒƒã‚¯ã®ãƒ­ã‚¸ãƒƒã‚¯ã‚’ã“ã“ã«å®Ÿè£…
-  // ä¾¿å®œä¸Šã€å¸¸ã«fnã‚’å®Ÿè¡Œã™ã‚‹ã‚ˆã†ã«ã—ã¦ã„ã¾ã™
+
   return fn();
 };
 
@@ -246,7 +246,7 @@ refreshToken: async (
 },
 
     logout: async (_: unknown, __: unknown, ctx: Context) => {
-      if (!ctx.user) throw new Error("Unauthorized");
+      if (!ctx.user || !ctx.user.sessionId) throw new Error("Unauthorized");
 
       const sessionService = ctx.container.resolve<ISessionPort>(
         TOKENS_AUTH.ports.sessionPort
@@ -254,7 +254,8 @@ refreshToken: async (
 
       // Revoke current session (if sessionId is in the token)
       // In production, also revoke all user sessions
-      await sessionService.revokeSession(ctx.user.userId);
+
+      await sessionService.revokeSession(ctx.user.userId, ctx.user.sessionId);
 
       return true;
     },

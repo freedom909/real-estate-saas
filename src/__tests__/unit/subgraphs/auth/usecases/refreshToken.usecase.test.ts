@@ -1,13 +1,13 @@
-import "reflect-metadata";
+﻿import "reflect-metadata";
 import { describe, it, expect, beforeEach, jest, afterEach } from "@jest/globals";
 import { RefreshTokenUseCase } from "@/subgraphs/auth/application/usecases/refreshToken.usecase";
 
-// Mock jsonwebtoken — verify() is controlled per-test via mockReturnValue / mockImplementation
+// Mock jsonwebtoken â€” verify() is controlled per-test via mockReturnValue / mockImplementation
 jest.mock("jsonwebtoken", () => ({
   verify: jest.fn(),
 }));
 
-// Mock uuid — deterministic new jti
+// Mock uuid â€” deterministic new jti
 jest.mock("uuid", () => ({
   v4: jest.fn().mockReturnValue("new-jti-456"),
 }));
@@ -72,7 +72,7 @@ describe("RefreshTokenUseCase", () => {
     delete process.env.ACCESS_TOKEN_SECRET;
   });
 
-  describe("execute — happy path", () => {
+  describe("execute â€” happy path", () => {
     it("rotates the token: consumes old (Redis), rotates jti (Mongo CAS), issues and saves the new pair", async () => {
       const jwt = require("jsonwebtoken");
       jwt.verify.mockReturnValue(VALID_PAYLOAD);
@@ -85,7 +85,7 @@ describe("RefreshTokenUseCase", () => {
       // 2. Redis pre-check: inspect the old token without consuming it
       expect(mockRefreshTokenRepo.get).toHaveBeenCalledWith("old-token");
 
-      // 3. Mongo atomic CAS: old jti → new jti
+      // 3. Mongo atomic CAS: old jti â†’ new jti
       expect(mockSessionService.rotateRefreshTokenId).toHaveBeenCalledWith({
         sessionId: "sess-abc",
         userId: "user-123",
@@ -127,7 +127,7 @@ describe("RefreshTokenUseCase", () => {
     });
   });
 
-  describe("execute — JWT self-verification", () => {
+  describe("execute â€” JWT self-verification", () => {
     it("rejects a forged/expired token without touching any store", async () => {
       const jwt = require("jsonwebtoken");
       jwt.verify.mockImplementation(() => {
@@ -161,7 +161,7 @@ describe("RefreshTokenUseCase", () => {
     });
   });
 
-  describe("execute — reuse / replay detection", () => {
+  describe("execute â€” reuse / replay detection", () => {
     it("rejects when Redis no longer knows the token (already consumed)", async () => {
       const jwt = require("jsonwebtoken");
       jwt.verify.mockReturnValue(VALID_PAYLOAD);
@@ -217,7 +217,7 @@ describe("RefreshTokenUseCase", () => {
     });  
   });
 
-  describe("execute — failure compensation", () => {
+  describe("execute â€” failure compensation", () => {
 
   it("revokes the session when Redis consume fails after Mongo CAS succeeds", async () => {
     const jwt = require("jsonwebtoken");
@@ -247,7 +247,7 @@ describe("RefreshTokenUseCase", () => {
 
     // Session must be revoked.
     expect(mockSessionService.revokeSession)
-      .toHaveBeenCalledWith("sess-abc");
+      .toHaveBeenCalledWith("user-123", "sess-abc");
 
     // No new token pair may be issued.
     expect(mockSessionService.issueTokenPair).not.toHaveBeenCalled();
@@ -305,7 +305,7 @@ describe("RefreshTokenUseCase", () => {
 
     // Session must be revoked.
     expect(mockSessionService.revokeSession)
-      .toHaveBeenCalledWith("sess-abc");
+      .toHaveBeenCalledWith("user-123", "sess-abc");
 
     // Redis save was attempted.
     expect(mockRefreshTokenRepo.save).toHaveBeenCalled();

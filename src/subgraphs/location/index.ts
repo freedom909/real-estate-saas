@@ -21,13 +21,6 @@ import { sequelize } from "@/infrastructure/config/seq";
 import { resolvers } from "./resolvers";
 import registerLocationDependencies from "@/modules/container/location.container";
 import getUserFromContext from "@/infrastructure/auth/getUserFromContext";
-import LocationModel from "@/core/location/infrastructure/persistence/location.model";
-
-console.log("before sync");
-
-await LocationModel.sync({ alter: true });
-
-console.log("after sync");
 
 const startServer = async () => {
   try {
@@ -74,6 +67,7 @@ const startServer = async () => {
     });
   } catch (error) {
     console.error("Failed to start Location Subgraph:", error);
+     process.exit(1);
   }
 };
 

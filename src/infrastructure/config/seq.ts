@@ -1,41 +1,66 @@
+
+// src/infrastructure/config/seq.ts
+
 import { Sequelize } from "sequelize";
 import dotenv from "dotenv";
 import fs from "fs";
 
 dotenv.config();
 
-// Aliyun RDS / self-hosted MySQL compatible env keys:
-// Prefer explicit MYSQL_* keys; fall back to legacy DB_* for backwards compatibility.
-const DB_NAME = process.env.DB_NAME ?? process.env.DB_NAME;
-const DB_USER     = process.env.DB_USER ?? process.env.DB_USER;
-const DB_PASSWORD = process.env.DB_PASSWORD ?? process.env.DB_PASSWORD;
-const DB_HOST     = process.env.DB_HOST ?? process.env.DB_HOST ?? "127.0.0.1";
-const DB_PORT     = Number(process.env.DB_PORT ?? process.env.DB_PORT ?? 3306);
-const NODE_ENV       = process.env.NODE_ENV;
+// ======================================================
+// MySQL Configuration
+// All SQL services use the same database: sendai
+// ======================================================
 
-if (!DB_NAME || !DB_USER || !DB_PASSWORD) {
+const DB_NAME = process.env.DB_NAME ?? "sendai";
+const DB_USER = process.env.DB_USER;
+const DB_PASSWORD = process.env.DB_PASSWORD;
+const DB_HOST = process.env.DB_HOST ?? "127.0.0.1";
+const DB_PORT = Number(process.env.DB_PORT ?? 3306);
+const NODE_ENV = process.env.NODE_ENV;
+
+if (!DB_USER || !DB_PASSWORD) {
   throw new Error(
-    "❌ Missing MySQL env variables. Set DB_NAME, DB_USER, DB_PASSWORD (legacy DB_* keys also accepted)."
+    "Missing MySQL environment variables: DB_USER and DB_PASSWORD"
   );
 }
 
-// ---------- SSL / TLS handling (Aliyun RDS 推荐开启 SSL 接入层) ----------
-const MYSQL_SSL_MODE = (process.env.MYSQL_SSL_MODE ?? "auto").toLowerCase();
-// auto: 如果提供了 CA 路径 → require; 否则 false
-// required / preferred / disabled / verify-ca
-let dialectOptions: Record<string, unknown> | undefined = undefined;
+// ======================================================
+// SSL / TLS Configuration
+// ======================================================
+
+const MYSQL_SSL_MODE = (
+  process.env.MYSQL_SSL_MODE ?? "auto"
+).toLowerCase();
+
+let dialectOptions: Record<string, unknown> | undefined;
+
 const sslCaPath = process.env.MYSQL_SSL_CA;
+
 if (MYSQL_SSL_MODE !== "disabled") {
   if (sslCaPath && fs.existsSync(sslCaPath)) {
     dialectOptions = {
-      ssl: { ca: fs.readFileSync(sslCaPath, "utf8") },
+      ssl: {
+        ca: fs.readFileSync(sslCaPath, "utf8"),
+      },
     };
-  } else if (MYSQL_SSL_MODE === "required" || MYSQL_SSL_MODE === "preferred" || MYSQL_SSL_MODE === "verify-ca") {
+  } else if (
+    MYSQL_SSL_MODE === "required" ||
+    MYSQL_SSL_MODE === "preferred" ||
+    MYSQL_SSL_MODE === "verify-ca"
+  ) {
     dialectOptions = {
-      ssl: MYSQL_SSL_MODE === "verify-ca" ? {} : { rejectUnauthorized: false },
+      ssl:
+        MYSQL_SSL_MODE === "verify-ca"
+          ? {}
+          : { rejectUnauthorized: false },
     };
   }
 }
+
+// ======================================================
+// Shared Sequelize Configuration
+// ======================================================
 
 export const sequelize = new Sequelize(
   DB_NAME,
@@ -68,12 +93,15 @@ export const sequelize = new Sequelize(
 // Connection
 // ======================================================
 
-export async function connectMySQL() {
+export async function connectMySQL(): Promise<void> {
   try {
     await sequelize.authenticate();
-    console.log(`✅ MySQL connected at ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME} (ssl=${MYSQL_SSL_MODE})`);
+
+    console.log(
+      `MySQL connected: ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}`
+    );
   } catch (err) {
-    console.error("❌ MySQL connection failed:", err);
-    process.exit(1);
+    console.error("MySQL connection failed:", err);
+    throw err;
   }
 }

@@ -28,9 +28,15 @@ type Payment @key(fields: "bookingId") {
 
 enum PaymentProvider {
   MOCK
-  STRIPE
   PAYPAY
-  SQUARE 
+  
+}
+
+type CreatePayPayPaymentResponse {
+  paymentId: ID!
+  merchantPaymentId: String!
+  redirectUrl: String
+  status: PaymentStatus!
 }
 
 enum PaymentStatus {
@@ -115,6 +121,13 @@ type Mutation {
   createPayment(input: CreatePaymentInput!): Payment! @shareable
   cancelPayment( paymentId: ID! reason: String): Payment! @shareable
   failPayment(paymentId: ID!): ProcessPaymentResponse! @shareable
+  createPayPayPayment(
+  bookingId: ID!
+): CreatePayPayPaymentResponse!
+
+verifyPayPayPayment(
+  paymentId: ID!
+): Payment!
 }
 
 

@@ -1,21 +1,39 @@
-"use client";
+﻿"use client";
 
-import { useQuery } from "@apollo/client/react";
+import { useCallback, useEffect, useRef, useState, Suspense } from "react";
+import { useMutation, useQuery } from "@apollo/client/react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+
+import Navbar from "@/app/components/navbar";
 import { GET_PAYMENT } from "@/app/graphql/payment/queries/payment";
 import { BOOKING_BY_ID } from "@/app/graphql/booking/queries/bookingById";
-import Navbar from "@/app/components/navbar";
-import Link from "next/link";
-import { Suspense } from "react";
+import { VERIFY_PAYPAY_PAYMENT } from "@/app/graphql/payment/mutations/payment";
 
-const STATUS_CONFIG = {
+function formatJPY(value: unknown) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "¥—";
+  return `¥${amount.toLocaleString("ja-JP")}`;
+}
+
+const STATUS_CONFIG: Record<string, {
+  icon: string;
+  title: string;
+  subtitle: string;
+  background: string;
+  border: string;
+  iconBackground: string;
+  iconColor: string;
+  titleColor: string;
+  textColor: string;
+}> = {
   SUCCEEDED: {
     icon: "✓",
     title: "Payment Successful",
-    subtitle: "Your payment has been processed successfully.",
-    bgColor: "bg-green-50",
-    borderColor: "border-green-200",
-    iconBg: "bg-green-100",
+    subtitle: "PayPay has confirmed your payment.",
+    background: "bg-green-50",
+    border: "border-green-200",
+    iconBackground: "bg-green-100",
     iconColor: "text-green-600",
     titleColor: "text-green-800",
     textColor: "text-green-700",
@@ -23,21 +41,21 @@ const STATUS_CONFIG = {
   PROCESSING: {
     icon: "...",
     title: "Processing Payment",
-    subtitle: "Your payment is being processed. Please wait.",
-    bgColor: "bg-blue-50",
-    borderColor: "border-blue-200",
-    iconBg: "bg-blue-100",
+    subtitle: "Your payment is still being processed. Please check again shortly.",
+    background: "bg-blue-50",
+    border: "border-blue-200",
+    iconBackground: "bg-blue-100",
     iconColor: "text-blue-600",
     titleColor: "text-blue-800",
     textColor: "text-blue-700",
   },
   PENDING: {
-    icon: "⏳",
+    icon: "…",
     title: "Payment Pending",
-    subtitle: "Your payment is awaiting processing.",
-    bgColor: "bg-yellow-50",
-    borderColor: "border-yellow-200",
-    iconBg: "bg-yellow-100",
+    subtitle: "PayPay has not confirmed the payment yet.",
+    background: "bg-yellow-50",
+    border: "border-yellow-200",
+    iconBackground: "bg-yellow-100",
     iconColor: "text-yellow-600",
     titleColor: "text-yellow-800",
     textColor: "text-yellow-700",
@@ -45,10 +63,10 @@ const STATUS_CONFIG = {
   FAILED: {
     icon: "✕",
     title: "Payment Failed",
-    subtitle: "Unfortunately, your payment could not be processed.",
-    bgColor: "bg-red-50",
-    borderColor: "border-red-200",
-    iconBg: "bg-red-100",
+    subtitle: "The payment could not be completed.",
+    background: "bg-red-50",
+    border: "border-red-200",
+    iconBackground: "bg-red-100",
     iconColor: "text-red-600",
     titleColor: "text-red-800",
     textColor: "text-red-700",
@@ -56,10 +74,10 @@ const STATUS_CONFIG = {
   CANCELLED: {
     icon: "⊘",
     title: "Payment Cancelled",
-    subtitle: "This payment has been cancelled.",
-    bgColor: "bg-gray-50",
-    borderColor: "border-gray-200",
-    iconBg: "bg-gray-100",
+    subtitle: "This payment was cancelled.",
+    background: "bg-gray-50",
+    border: "border-gray-200",
+    iconBackground: "bg-gray-100",
     iconColor: "text-gray-600",
     titleColor: "text-gray-800",
     textColor: "text-gray-700",
@@ -68,9 +86,9 @@ const STATUS_CONFIG = {
     icon: "↩",
     title: "Payment Refunded",
     subtitle: "This payment has been refunded.",
-    bgColor: "bg-purple-50",
-    borderColor: "border-purple-200",
-    iconBg: "bg-purple-100",
+    background: "bg-purple-50",
+    border: "border-purple-200",
+    iconBackground: "bg-purple-100",
     iconColor: "text-purple-600",
     titleColor: "text-purple-800",
     textColor: "text-purple-700",
@@ -80,165 +98,278 @@ const STATUS_CONFIG = {
 function PaymentConfirmContent() {
   const searchParams = useSearchParams();
   const paymentId = searchParams.get("paymentId");
-  const bookingId = searchParams.get("bookingId");
 
-  const { data: paymentData, loading: paymentLoading } = useQuery<any>(GET_PAYMENT, {
+  const initialVerificationStarted = useRef(false);
+  const [verifiedPayment, setVerifiedPayment] = useState<any>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+
+  const {
+    data: paymentData,
+    loading: paymentLoading,
+    refetch: refetchPayment,
+  } = useQuery<any>(GET_PAYMENT, {
     variables: { id: paymentId },
     skip: !paymentId,
+    fetchPolicy: "network-only",
   });
 
-  const { data: bookingData, loading: bookingLoading } = useQuery<any>(BOOKING_BY_ID, {
+  const bookingId =
+    verifiedPayment?.bookingId ||
+    paymentData?.payment?.bookingId ||
+    null;
+
+  const {
+    data: bookingData,
+    loading: bookingLoading,
+  } = useQuery<any>(BOOKING_BY_ID, {
     variables: { id: bookingId },
     skip: !bookingId,
+    fetchPolicy: "network-only",
   });
 
+  const [verifyPayPayPayment, { loading: verifying }] =
+    useMutation<any>(VERIFY_PAYPAY_PAYMENT);
+
+  const verifyNow = useCallback(async () => {
+    if (!paymentId || verifying) return;
+
+    setVerificationError(null);
+
+    try {
+      const result = await verifyPayPayPayment({
+        variables: { paymentId },
+      });
+
+      const payment = result.data?.verifyPayPayPayment;
+
+      if (!payment?.id || !payment?.status) {
+        throw new Error("The server returned an invalid payment verification result.");
+      }
+
+      setVerifiedPayment(payment);
+      await refetchPayment();
+    } catch (error: any) {
+      setVerificationError(
+        error?.message || "Unable to verify the PayPay payment."
+      );
+    }
+  }, [paymentId, verifying, verifyPayPayPayment, refetchPayment]);
+
+  useEffect(() => {
+    if (!paymentId || initialVerificationStarted.current) return;
+
+    initialVerificationStarted.current = true;
+    void verifyNow();
+  }, [paymentId, verifyNow]);
+
   const loading = paymentLoading || bookingLoading;
-  const payment = paymentData?.payment || {}; // Property 'payment' does not exist on type '{}'.
-  const booking = bookingData?.booking || {}; // Property 'booking' does not exist on type '{}'.
-  const status = payment?.status || "PENDING";
-  const config = STATUS_CONFIG[status as keyof typeof STATUS_CONFIG] || STATUS_CONFIG.PENDING;
+  const booking = bookingData?.booking ?? null;
+
+  // A database query alone must not produce a success screen.
+  // Only the verifyPayPayPayment mutation result can confirm success here.
+  const status = verifiedPayment?.status || "PROCESSING";
+  const config = STATUS_CONFIG[status] || STATUS_CONFIG.PROCESSING;
+
+  const amount =
+    verifiedPayment?.amount ??
+    paymentData?.payment?.amount ??
+    null;
+
+  const createdAt =
+    verifiedPayment?.createdAt ??
+    paymentData?.payment?.createdAt ??
+    null;
+
+  if (!paymentId) {
+    return (
+      <>
+        <Navbar />
+        <main className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
+          <div className="w-full max-w-md rounded-2xl border bg-white p-8 text-center">
+            <h1 className="text-xl font-bold text-gray-900">Missing Payment ID</h1>
+            <p className="mt-3 text-gray-600">
+              The PayPay return URL does not contain a payment ID.
+            </p>
+            <Link href="/payments" className="mt-6 inline-block text-blue-600">
+              View Payment History
+            </Link>
+          </div>
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
       <Navbar />
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+      <main className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
         <div className="w-full max-w-lg">
-          {/* Status Card */}
-          <div className={`rounded-2xl border ${config.borderColor} ${config.bgColor} shadow-sm overflow-hidden`}>
-            {/* Icon */}
+          <section className={`overflow-hidden rounded-2xl border ${config.border} ${config.background} shadow-sm`}>
             <div className="flex justify-center pt-8">
-              <div className={`w-20 h-20 rounded-full ${config.iconBg} flex items-center justify-center`}>
-                <span className={`text-4xl ${config.iconColor} font-bold`}>
-                  {config.icon}
-                </span>
+              <div className={`flex h-20 w-20 items-center justify-center rounded-full ${config.iconBackground}`}>
+                {verifying ? (
+                  <span className="h-9 w-9 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+                ) : (
+                  <span className={`text-4xl font-bold ${config.iconColor}`}>
+                    {config.icon}
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Title */}
-            <div className="text-center px-6 pt-4 pb-2">
+            <div className="px-6 pb-4 pt-4 text-center">
               <h1 className={`text-2xl font-bold ${config.titleColor}`}>
-                {config.title}
+                {verifying ? "Verifying PayPay Payment..." : config.title}
               </h1>
               <p className={`mt-2 ${config.textColor}`}>
-                {config.subtitle}
+                {verifying
+                  ? "Checking the actual transaction status with PayPay."
+                  : config.subtitle}
               </p>
             </div>
 
-            {/* Payment Details */}
-            {payment && (
-              <div className="mx-6 my-4 bg-white rounded-xl p-4 space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Payment ID</span>
-                  <span className="font-mono text-gray-900">{payment.id.slice(0, 12)}...</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Amount</span>
-                  <span className="font-semibold text-gray-900">${payment.amount.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Status</span>
-                  <span className={`font-semibold ${config.textColor}`}>{status}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Date</span>
-                  <span className="text-gray-900">
-                    {new Date(payment.createdAt).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "long",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                </div>
+            {verificationError && (
+              <div className="mx-6 mb-4 rounded-lg border border-red-200 bg-white p-4">
+                <p className="text-sm font-medium text-red-700">
+                  Verification could not be completed.
+                </p>
+                <p className="mt-1 break-words text-sm text-gray-600">
+                  {verificationError}
+                </p>
               </div>
             )}
 
-            {/* Booking Details */}
-            {booking && (
-              <div className="mx-6 mb-4 bg-white rounded-xl p-4 space-y-3">
-                <h3 className="font-semibold text-gray-900 text-sm">Booking Details</h3>
+            {(verifiedPayment || paymentData?.payment) && (
+              <div className="mx-6 my-4 space-y-3 rounded-xl bg-white p-4">
+                <div className="flex justify-between gap-4 text-sm">
+                  <span className="text-gray-500">Payment ID</span>
+                  <span className="break-all text-right font-mono text-gray-900">
+                    {paymentId}
+                  </span>
+                </div>
+
                 <div className="flex justify-between text-sm">
+                  <span className="text-gray-500">Amount</span>
+                  <span className="font-semibold text-gray-900">
+                    {formatJPY(amount)}
+                  </span>
+                </div>
+
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-500">Status</span>
+                  <span className={`font-semibold ${config.textColor}`}>
+                    {verifiedPayment ? status : "Awaiting verification"}
+                  </span>
+                </div>
+
+                {createdAt && (
+                  <div className="flex justify-between gap-4 text-sm">
+                    <span className="text-gray-500">Created</span>
+                    <span className="text-right text-gray-900">
+                      {new Date(createdAt).toLocaleString("ja-JP")}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {booking && (
+              <div className="mx-6 mb-4 space-y-3 rounded-xl bg-white p-4">
+                <h2 className="text-sm font-semibold text-gray-900">
+                  Booking Details
+                </h2>
+                <div className="flex justify-between gap-4 text-sm">
                   <span className="text-gray-500">Listing</span>
-                  <span className="text-gray-900 text-right max-w-[200px] truncate">
-                    {booking.listing?.title || "Untitled"}
+                  <span className="max-w-[220px] truncate text-right text-gray-900">
+                    {booking.listing?.title || "Accommodation"}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Check-in</span>
                   <span className="text-gray-900">
-                    {new Date(booking.checkInDate).toLocaleDateString()}
+                    {booking.checkInDate
+                      ? new Date(booking.checkInDate).toLocaleDateString("ja-JP")
+                      : "—"}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Check-out</span>
                   <span className="text-gray-900">
-                    {new Date(booking.checkOutDate).toLocaleDateString()}
+                    {booking.checkOutDate
+                      ? new Date(booking.checkOutDate).toLocaleDateString("ja-JP")
+                      : "—"}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Total</span>
-                  <span className="font-bold text-gray-900">${booking.price.toFixed(2)}</span>
+                  <span className="text-gray-500">Booking Total</span>
+                  <span className="font-bold text-gray-900">
+                    {formatJPY(booking.price)}
+                  </span>
                 </div>
               </div>
             )}
 
-            {/* Loading State */}
-            {loading && !payment && (
-              <div className="mx-6 mb-4 bg-white rounded-xl p-4">
-                <div className="animate-pulse space-y-3">
-                  <div className="h-4 bg-gray-200 rounded w-3/4" />
-                  <div className="h-4 bg-gray-200 rounded w-1/2" />
-                  <div className="h-4 bg-gray-200 rounded w-2/3" />
-                </div>
+            {loading && (
+              <div className="mx-6 mb-4 rounded-xl bg-white p-4 text-center text-sm text-gray-500">
+                Loading payment and booking details...
               </div>
             )}
 
-            {/* Not Found */}
-            {!loading && !payment && paymentId && (
-              <div className="mx-6 mb-4 bg-white rounded-xl p-4 text-center">
-                <p className="text-gray-500">Payment not found.</p>
-              </div>
-            )}
-          </div>
+            <div className="px-6 pb-6">
+              {(status === "PENDING" || status === "PROCESSING" || verificationError) && (
+                <button
+                  type="button"
+                  onClick={() => void verifyNow()}
+                  disabled={verifying}
+                  className="w-full rounded-xl bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {verifying ? "Verifying..." : "Check Payment Status Again"}
+                </button>
+              )}
 
-          {/* Actions */}
+              {status === "FAILED" && bookingId && (
+                <Link
+                  href={`/payments/pay?bookingId=${encodeURIComponent(bookingId)}`}
+                  className="block w-full rounded-xl bg-blue-600 py-3 text-center font-semibold text-white hover:bg-blue-700"
+                >
+                  Try Payment Again
+                </Link>
+              )}
+
+              {status === "SUCCEEDED" && (
+                <p className="text-center text-sm font-medium text-green-800">
+                  Your payment has been verified successfully.
+                </p>
+              )}
+            </div>
+          </section>
+
           <div className="mt-6 space-y-3">
-            {booking && (
+            {bookingId && (
               <Link
-                href={`/bookings/${booking.id}`}
-                className="block w-full text-center py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition"
+                href={`/bookings/${bookingId}`}
+                className="block w-full rounded-xl bg-blue-600 py-3 text-center font-semibold text-white hover:bg-blue-700"
               >
                 View Booking
               </Link>
             )}
+
             <Link
               href="/payments"
-              className="block w-full text-center py-3 border border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-100 transition"
+              className="block w-full rounded-xl border border-gray-300 py-3 text-center font-semibold text-gray-700 hover:bg-gray-100"
             >
               View Payment History
             </Link>
+
             <Link
               href="/"
-              className="block w-full text-center py-3 text-gray-500 hover:text-gray-700 transition"
+              className="block w-full py-3 text-center text-gray-500 hover:text-gray-700"
             >
               Back to Home
             </Link>
           </div>
-
-          {/* Retry for failed payments */}
-          {status === "FAILED" && booking && (
-            <div className="mt-4">
-              <Link
-                href={`/bookings/${booking.id}`}
-                className="block w-full text-center py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition"
-              >
-                Try Payment Again
-              </Link>
-            </div>
-          )}
         </div>
-      </div>
+      </main>
     </>
   );
 }
@@ -249,9 +380,9 @@ export default function PaymentConfirmPage() {
       fallback={
         <>
           <Navbar />
-          <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-            <div className="animate-pulse text-gray-500">Loading...</div>
-          </div>
+          <main className="min-h-screen flex items-center justify-center bg-gray-50">
+            <p className="text-gray-500">Loading...</p>
+          </main>
         </>
       }
     >

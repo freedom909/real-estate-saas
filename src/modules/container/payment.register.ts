@@ -12,9 +12,36 @@ import { FailPaymentUseCase } from "@/core/payment/application/usecase/fail-paym
 import { PaymentMQEventBus } from "@/core/payment/domain/event/payment.eventbus";
 import { TOKENS_BOOKING } from "../tokens/booking.tokens";
 import { SequelizeBookingRepository } from "@/core/booking/infrastructure/repos/sequelizeBookingRepository";
+import { TOKENS_SHARED } from "../tokens/shared.tokens";
+import { SequelizeTransactionManager } from "@/core/shared/infrastructure/transaction/sequelize-transaction-manager";
+import { PayPayClient } from "@/core/payment/infra/provider/paypay/paypay.client";
+import { CreatePayPayPaymentUseCase } from "@/core/payment/application/usecase/create-paypay-payment.usecase";
+import { VerifyPayPayPaymentUseCase } from "@/core/payment/application/usecase/verifyPayPayPayment.usecase";
 
 export const PaymentRegister = () => {
+   // Register SQL transaction manager for Payment flow
+if (
+  !container.isRegistered(
+    TOKENS_SHARED.sequelizeTransactionManager
+  )
+) {
+  container.registerSingleton(
+    TOKENS_SHARED.sequelizeTransactionManager,
+    SequelizeTransactionManager
+  );
+}
 
+// PayPay API Client
+if (
+  !container.isRegistered(
+    TOKENS_PAYMENT.provider.payPayClient
+  )
+) {
+  container.registerSingleton(
+    TOKENS_PAYMENT.provider.payPayClient,
+    PayPayClient
+  );
+}
   // Register booking repository for CreatePaymentUseCase
   container.register(
     TOKENS_BOOKING.repository.bookingRepository,
@@ -36,6 +63,20 @@ export const PaymentRegister = () => {
       useClass: CreatePaymentUseCase,
     }
   );
+
+  container.register(
+    TOKENS_PAYMENT.usecase.createPayPayPaymentUseCase,
+    {
+      useClass: CreatePayPayPaymentUseCase,
+    }
+  );
+
+  container.register(
+    TOKENS_PAYMENT.usecase.verifyPayPayPaymentUseCase,
+    {
+      useClass: VerifyPayPayPaymentUseCase,
+    }
+   );
 
   container.register(
     TOKENS_PAYMENT.usecase.processPaymentUseCase,

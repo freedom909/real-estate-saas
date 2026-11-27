@@ -1,4 +1,4 @@
-// migrations/run-migrations.ts
+﻿// migrations/run-migrations.ts
 //
 // Generic, idempotent migration runner with a `schema_migrations` tracking table.
 // Usage: npm run db:migrate
@@ -14,13 +14,25 @@ import { Sequelize } from "sequelize";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+const DB_NAME = process.env.DB_NAME ?? "sendai";
+const DB_USER = process.env.DB_USER;
+const DB_PASSWORD = process.env.DB_PASSWORD;
+const DB_HOST = process.env.DB_HOST ?? "127.0.0.1";
+const DB_PORT = Number(process.env.DB_PORT ?? 3306);
+
+if (!DB_USER || !DB_PASSWORD) {
+  throw new Error(
+    "Missing MySQL environment variables: DB_USER and DB_PASSWORD"
+  );
+}
+
 const sequelize = new Sequelize(
-  process.env.DB_NAME!,
-  process.env.DB_USER!,
-  process.env.DB_PASSWORD!,
+  DB_NAME,
+  DB_USER,
+  DB_PASSWORD,
   {
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT || 3306),
+    host: DB_HOST,
+    port: DB_PORT,
     dialect: "mysql",
     logging: false,
   }
@@ -55,7 +67,7 @@ async function run() {
     console.log(`[migrate] applying ${file} ...`);
     const mod: any = await import(pathToFileURL(join(__dirname, file)).href);
     if (typeof mod.up !== "function") {
-      console.warn(`[migrate] ${file} has no up() export — skipped`);
+      console.warn(`[migrate] ${file} has no up() export â€” skipped`);
       continue;
     }
     await mod.up(qi);
@@ -69,8 +81,8 @@ async function run() {
 
   console.log(
     ran
-      ? `[migrate] done — ${ran} migration(s) applied`
-      : "[migrate] up to date — nothing to apply"
+      ? `[migrate] done â€” ${ran} migration(s) applied`
+      : "[migrate] up to date â€” nothing to apply"
   );
 }
 

@@ -37,11 +37,12 @@
     "dev:voice": "tsx watch src/voice/index.ts",
     "dev:cart": "tsx watch src/subgraphs/cart/index.ts",
     "dev:account": "tsx watch src/subgraphs/account/index.ts",
-    "dev:service0": "npm-run-all --parallel dev:audit dev:user dev:tenant dev:location dev:amenity dev:listing dev:admin",
-    "dev:service1": "npm-run-all --parallel dev:auth dev:account dev:review dev:ai dev:voice dev:cart dev:booking dev:payment dev:calendar",
+    "dev:service0": "npm-run-all --parallel dev:audit dev:user dev:tenant dev:location dev:listing dev:amenity dev:admin",
+    "dev:service1": "npm-run-all --parallel dev:auth dev:account dev:review dev:voice dev:cart dev:calendar",
+    "dev:service2": "npm-run-all --parallel dev:booking dev:payment dev:ai",
     "dev:backend": "npm-run-all --parallel dev:service0 dev:service1 dev:gateway",
     "dev:frontend": "npm --prefix frontend run dev",
-    "dev:all": "npm-run-all --parallel dev:backend dev:frontend"
+    "dev:all": "npm-run-all --parallel dev:backend dev:frontend dev:owner"
   },
   "keywords": [],
   "author": "",

@@ -1,7 +1,7 @@
 //src/core/location/infrastructure/persistence/location.model.ts
 
 import { Model, DataTypes } from "sequelize";
-import { sequelize } from "../config/seq";
+import { sequelize } from "@/infrastructure/config/seq";
 
 class LocationModel extends Model {}
 
@@ -47,26 +47,6 @@ LocationModel.init(
       type: DataTypes.STRING,
       allowNull: false,
     },
-
-    // latitude: {
-    //   type: DataTypes.FLOAT,
-    //   allowNull: false,
-    // },
-
-    // longitude: {
-    //   type: DataTypes.FLOAT,
-    //   allowNull: false,
-    // },
-
-    // radius: {
-    //   type: DataTypes.INTEGER,
-    //   allowNull: false,
-    // },
-
-    // units: {
-    //   type: DataTypes.STRING,
-    //   allowNull: false,
-    // },
   },
   {
     sequelize,

@@ -1,4 +1,4 @@
-//src/subgraphs/booking/application/usecases/confirm-booking.usecase.ts
+//src/core/booking/application/usecases/confirm-booking.usecase.ts
 
 import { inject, injectable } from "tsyringe";
 import { v4 as uuidv4 } from "uuid";
@@ -73,16 +73,12 @@ console.log(
         dateRange: booking.dateRange,
         amount: booking.price,
       });
-
 try {
   await this.paymentRepository.save(payment);
-
   console.log(
     "[Payment] saved successfully"
   );
-
 } catch(error) {
-
   console.error(
     "[Payment] save failed",
     error

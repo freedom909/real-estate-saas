@@ -4,13 +4,9 @@ import { GlobalRole } from "@/core/shared/domain/role";
 import { AuthorizationIdentity } from "@/core/authorization/domain/authorizationIdentity";
 import { AuthorizationIdentityProvider } from "@/core/authorization/application/authorizationIdentity.provider";
 import { MembershipRepository } from "@/core/tenant/infrastructure/repos/membership.repo";
-import MembershipModel from "@/core/tenant/infrastructure/models/membership.model";
 
-const membershipRepository =
-  new MembershipRepository(MembershipModel);
-
-const identityProvider =
-  new AuthorizationIdentityProvider();
+import { container } from "tsyringe";
+import { TOKENS_TENANT } from "@/modules/tokens/tenant.tokens";
 
 export async function resolveAuthorizationIdentity(
   source: {
@@ -23,6 +19,12 @@ export async function resolveAuthorizationIdentity(
   let membershipRole = null;
 
   if (source.activeTenantId) {
+
+    const membershipRepository =
+      container.resolve<MembershipRepository>(
+        TOKENS_TENANT.repos.membershipRepo
+      );
+
     const membership =
       await membershipRepository.findActiveByUserAndTenant(
         source.userId,
@@ -31,6 +33,9 @@ export async function resolveAuthorizationIdentity(
 
     membershipRole = membership?.role ?? null;
   }
+
+  const identityProvider =
+    container.resolve(AuthorizationIdentityProvider);
 
   return identityProvider.build({
     userId: source.userId,

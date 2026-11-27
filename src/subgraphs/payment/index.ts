@@ -1,10 +1,10 @@
-import { verifyInternalServiceRequest } from "@/infrastructure/auth/verifyInternalServiceRequest";
+
 import "reflect-metadata";
 import dns from "node:dns";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
-
+import { verifyInternalServiceRequest } from "@/infrastructure/auth/verifyInternalServiceRequest";
 // ✅ Define __dirname for ES module scope
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,8 +27,7 @@ import express from "express";
 import http from "http";
 import { expressMiddleware } from "@as-integrations/express4"
 import { ApolloServerPluginDrainHttpServer } from "@apollo/server/plugin/drainHttpServer";
-import type { RequestHandler } from "express";
-import cors from "cors";
+
 import  resolvers  from "./payment.resolver";
 import { container } from "tsyringe";
 
@@ -36,13 +35,16 @@ import { TOKENS_USER } from "@/modules/tokens/user.tokens";
 import { UserClient } from "@/packages/user-sdk/src/client/user.client";
 
 import { PaymentRegister } from "@/modules/container/payment.register";
-import { BookingMQEventBus } from "@/core/booking/interface/events/booking-event-bus";
-import bookingConsumer from "@/MQ/consumer/bookingConsumer";
+
 import getUserFromContext from "@/infrastructure/auth/getUserFromContext";
 import { registerEventBus } from "@/modules/container/event.bus.register";
-import PaymentModel from "@/core/payment/infra/model/payment.model";
+
 import { initBookingModel } from "@/core/booking/infrastructure/models/booking.model";
-import { Sequelize } from "sequelize";
+import { sequelize } from "@/infrastructure/config/seq";
+import { TOKENS_EVENT_BUS } from "@/modules/tokens/event.bus.token";
+import { InMemoryEventBus } from "@/shared/eventbus/in-memory-event-bus";
+import { TOKENS_PAYMENT } from "@/modules/tokens/payment.tokens";
+import { PaymentMQEventBus } from "@/core/payment/domain/event/payment.eventbus";
 
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 const startApolloServer = async () => {
@@ -51,36 +53,25 @@ const startApolloServer = async () => {
     const schemaPath = path.resolve(__dirname, "schema.graphql");
     const typeDefs = gql(readFileSync(schemaPath, { encoding: "utf-8" }));
     console.log("📖 Schema loaded from:", schemaPath);
-    
+    // ======================================================
+// Database Initialization
+// ======================================================
+
+// PaymentModel is already initialized with the shared sequelize
+// Initialize BookingModel with the same instance.
+initBookingModel(sequelize);
+
+// Register the shared Sequelize instance in DI.
+container.register("Sequelize", {
+  useValue: sequelize,
+});
+
+// Verify the database connection.
+await sequelize.authenticate();
+
+console.log("Payment and Booking models initialized");
+console.log("MySQL connected successfully");
  
-    console.log("✅ Containers initialized");
-console.log("🔎 [Payment Startup] Before PaymentModel.sync");
-
-try {
-  await Promise.race([
-    PaymentModel.sync({ alter: true }),
-    new Promise((_, reject) =>
-      setTimeout(
-        () => reject(new Error("PaymentModel.sync timed out after 15 seconds")),
-        15000
-      )
-    ),
-  ]);
-
-  console.log("✅ Payment Model synchronized");
-} catch (error) {
-  console.error("❌ [Payment Startup] PaymentModel.sync failed:", error);
-  throw error;
-}
-    
-    // Initialize booking model for CreatePaymentUseCase
-    const sequelize = new Sequelize(process.env.MYSQL_URI!, { logging: false });
-    initBookingModel(sequelize);
-   // await sequelize.sync({ alter: true });
-    container.register("Sequelize", { useValue: sequelize });
-    console.log("✅ Booking Model initialized for payment subgraph");
-    
-    console.log("✅ Database connected");
     // ✅ Register UserClient for getUserFromToken to use
     container.register(TOKENS_USER.userClient, {
       useFactory: () =>
@@ -94,8 +85,34 @@ try {
     const httpServer = http.createServer(app);
 
     // ✅ MQ Initialize (inside startup to catch errors)
-    PaymentRegister();
-    registerEventBus();
+PaymentRegister();
+registerEventBus();
+
+// Initialize RabbitMQ publisher for PayPay confirmation.
+const paymentMQEventBus = container.resolve<PaymentMQEventBus>(
+  TOKENS_PAYMENT.event.paymentMQEventBus
+);
+
+await paymentMQEventBus.init();
+
+// Bridge Payment's local event bus to RabbitMQ.
+const inMemoryEventBus = container.resolve<InMemoryEventBus>(
+  TOKENS_EVENT_BUS.eventBus
+);
+
+inMemoryEventBus.subscribe(
+  "PAYMENT_CONFIRMED",
+  async (event) => {
+    console.log(
+      "[Payment → RabbitMQ] Forwarding PAYMENT_CONFIRMED:",
+      event
+    );
+
+    await paymentMQEventBus.publish(event);
+  }
+);
+
+console.log("✅ Payment → RabbitMQ event bridge registered");
 
     // Start payment MQ consumer
     try {

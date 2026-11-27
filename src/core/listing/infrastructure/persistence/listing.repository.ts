@@ -15,8 +15,6 @@ import ListingModel from "../models/listing.model";
 import ListingCategories from "../models/listingCategories.model";
 import ListingAmenity from "../models/listingAmenities.model";
 
-import Category from "../models/category.model";
-import CategoryModel from "@/shared/category/infrastructure/category.model";
 
 import { Listing } from "../../domain/entities/listing";
 
@@ -37,8 +35,45 @@ export class ListingRepository implements IListingRepository {
 
     @inject(TOKENS_LISTING.sequelize)
     private sequelize: Sequelize,
-  ) {}
+  ) { }
 
+  private async loadListingRelations(
+    listingIds: string[],
+  ): Promise<{
+    categoryMap: Map<string, string[]>;
+    amenityMap: Map<string, string[]>;
+  }> {
+    const categoryMap = new Map<string, string[]>();
+    const amenityMap = new Map<string, string[]>();
+
+    if (listingIds.length === 0) {
+      return { categoryMap, amenityMap };
+    }
+
+    const [categoryRows, amenityRows] = await Promise.all([
+      this.listingCategoryModel.findAll({
+        where: { listingId: listingIds },
+      }),
+
+      this.listingAmenityModel.findAll({
+        where: { listingId: listingIds },
+      }),
+    ]);
+
+    for (const row of categoryRows as any[]) {
+      const list = categoryMap.get(row.listingId) ?? [];
+      list.push(row.categoryId);
+      categoryMap.set(row.listingId, list);
+    }
+
+    for (const row of amenityRows as any[]) {
+      const list = amenityMap.get(row.listingId) ?? [];
+      list.push(row.amenityId);
+      amenityMap.set(row.listingId, list);
+    }
+
+    return { categoryMap, amenityMap };
+  }
   // =========================
   // Find All
   // =========================
@@ -53,9 +88,20 @@ export class ListingRepository implements IListingRepository {
       ],
     });
 
-    return records.map((record) =>
-      ListingMapper.toDomain(record),
-    );
+    const listingIds = records.map((record) => record.id);
+
+    const { categoryMap, amenityMap } =
+      await this.loadListingRelations(listingIds);
+
+    return records.map((record) => {
+      const json = record.toJSON();
+
+      return ListingMapper.toDomain({
+        ...json,
+        categoryIds: categoryMap.get(json.id) ?? [],
+        amenityIds: amenityMap.get(json.id) ?? [],
+      });
+    });
   }
 
   // =========================
@@ -81,11 +127,12 @@ export class ListingRepository implements IListingRepository {
   // Create
   // =========================
 
-async create(listing: Listing): Promise<Listing> {
+ async create(listing: Listing): Promise<Listing> {
   const transaction = await this.sequelize.transaction();
 
+  // 1. Transaction: only handle database writes
   try {
-    // 1. Create listing
+    // Create listing
     const listingData =
       ListingMapper.toPersistence(listing);
 
@@ -94,7 +141,7 @@ async create(listing: Listing): Promise<Listing> {
       { transaction },
     );
 
-    // 2. Save categories
+    // Save categories
     if (listing.categoryIds.length > 0) {
       await this.listingCategoryModel.bulkCreate(
         listing.categoryIds.map((categoryId) => ({
@@ -105,7 +152,7 @@ async create(listing: Listing): Promise<Listing> {
       );
     }
 
-    // 3. Save amenities
+    // Save amenities
     if (listing.amenityIds.length > 0) {
       await this.listingAmenityModel.bulkCreate(
         listing.amenityIds.map((amenityId) => ({
@@ -116,7 +163,7 @@ async create(listing: Listing): Promise<Listing> {
       );
     }
 
-    // 4. Save pictures
+    // Save pictures
     for (const picture of listing.pictures) {
       await PictureModel.create(
         PictureMapper.toPersistence(picture),
@@ -124,74 +171,57 @@ async create(listing: Listing): Promise<Listing> {
       );
     }
 
-    // 5. Commit
+    // Commit only after all writes succeed
     await transaction.commit();
-
-    // 6. Reload listing
-    const created =
-      await this.model.findByPk(
-        listing.id,
-        {
-          include: [
-            {
-              model: PictureModel,
-              as: "pictures",
-            },
-          ],
-        },
-      );
-
-    if (!created) {
-      throw new Error(
-        `Listing ${listing.id} was created but could not be reloaded`,
-      );
-    }
-
-    // 7. Reload category / amenity relations
-    const categoryRows =
-      await this.listingCategoryModel.findAll({
-        where: { listingId: listing.id },
-      });
-
-    const categoryIds =
-      categoryRows.map(
-        (row: any) => row.categoryId,
-      );
-
-    const amenityRows =
-      await this.listingAmenityModel.findAll({
-        where: { listingId: listing.id },
-      });
-
-    const amenityIds =
-      amenityRows.map(
-        (row: any) => row.amenityId,
-      );
-
-    return ListingMapper.toDomain({
-      ...created.toJSON(),
-      categoryIds,
-      amenityIds,
-    });
 
   } catch (error) {
     await transaction.rollback();
     throw error;
   }
+
+  // 2. Reload listing AFTER transaction has committed
+  const created = await this.model.findByPk(
+    listing.id,
+    {
+      include: [
+        {
+          model: PictureModel,
+          as: "pictures",
+        },
+      ],
+    },
+  );
+
+  if (!created) {
+    throw new Error(
+      `Listing ${listing.id} was created but could not be reloaded`,
+    );
+  }
+
+  // 3. Reload category and amenity relations
+  const { categoryMap, amenityMap } =
+    await this.loadListingRelations([listing.id]);
+
+  const json = created.toJSON();
+
+  return ListingMapper.toDomain({
+    ...json,
+    categoryIds: categoryMap.get(listing.id) ?? [],
+    amenityIds: amenityMap.get(listing.id) ?? [],
+  });
 }
 
   // =========================
   // Update
   // =========================
-
-   async update(
+async update(
   id: string,
   listing: Listing,
 ): Promise<boolean> {
   const transaction = await this.sequelize.transaction();
 
   try {
-    // 1. 更新 listings 主表
+    // 1. Update listings table
     const raw = ListingMapper.toPersistence(listing);
 
     const [affectedCount] = await this.model.update(
@@ -200,21 +230,15 @@ async create(listing: Listing): Promise<Listing> {
         where: { id },
         transaction,
       },
-      
     );
 
-
-const saved = await this.model.findByPk(id, {
-  transaction,
-});
-
-
+    // Listing does not exist
     if (affectedCount === 0) {
-      await transaction.rollback();
+      await transaction.commit();
       return false;
     }
 
-    // 2. 更新 listing_categories
+    // 2. Update listing_categories
     await this.listingCategoryModel.destroy({
       where: { listingId: id },
       transaction,
@@ -230,7 +254,7 @@ const saved = await this.model.findByPk(id, {
       );
     }
 
-    // 3. 更新 listing_amenities
+    // 3. Update listing_amenities
     await this.listingAmenityModel.destroy({
       where: { listingId: id },
       transaction,
@@ -246,12 +270,14 @@ const saved = await this.model.findByPk(id, {
       );
     }
 
-    // 4. 提交事务
+    // 4. Commit transaction
     await transaction.commit();
 
     return true;
+
   } catch (error) {
-    await transaction.rollback();
+ await transaction.rollback();
+
     throw error;
   }
 }
@@ -325,91 +351,67 @@ const saved = await this.model.findByPk(id, {
     ownerId: string,
     tenantId: string,
   ): Promise<Listing[]> {
-    const records =
-      await this.model.findAll({
-        where: { ownerId, tenantId },
-        include: [
-          {
-            model: PictureModel,
-            as: "pictures",
-          },
-        ],
-      });
-
-    return records.map((record) =>
-      ListingMapper.toDomain(record),
-    );
-  }
-
-  // =========================
-  // Find Featured
-  // =========================
-
-  async findFeatured(
-    limit: number = 6,
-  ): Promise<Listing[]> {
-    const records =
-      await this.model.findAll({
-        where: {
-          isFeatured: true,
+    const records = await this.model.findAll({
+      where: { ownerId, tenantId },
+      include: [
+        {
+          model: PictureModel,
+          as: "pictures",
         },
-        include: [
-          {
-            model: PictureModel,
-            as: "pictures",
-          },
-        ],
-        limit,
-        order: [["createdAt", "DESC"]],
-      });
+      ],
+    });
 
-    const listingIds =
-      records.map((record) => record.id);
+    const listingIds = records.map((record) => record.id);
 
-    const categoryRows =
-      listingIds.length > 0
-        ? await this.listingCategoryModel.findAll({
-            where: {
-              listingId: listingIds,
-            },
-          })
-        : [];
-
-    const categoryMap =
-      new Map<string, string[]>();
-
-    for (const row of categoryRows as any[]) {
-      const list =
-        categoryMap.get(row.listingId) ?? [];
-
-      list.push(row.categoryId);
-
-      categoryMap.set(
-        row.listingId,
-        list,
-      );
-    }
+    const { categoryMap, amenityMap } =
+      await this.loadListingRelations(listingIds);
 
     return records.map((record) => {
       const json = record.toJSON();
 
       return ListingMapper.toDomain({
         ...json,
-
-        categoryIds:
-          categoryMap.get(json.id) ?? [],
-
-        amenityIds:
-          json.amenityIds ?? [],
-
-        pictures:
-          (json.pictures ?? []).map(
-            (picture: any) =>
-              PictureMapper.toDomain(picture),
-          ),
+        categoryIds: categoryMap.get(json.id) ?? [],
+        amenityIds: amenityMap.get(json.id) ?? [],
       });
     });
   }
+
+  // =========================
+  // Find Featured
+  // =========================
+async findFeatured(
+  limit: number = 6,
+): Promise<Listing[]> {
+  const records = await this.model.findAll({
+    where: {
+      isFeatured: true,
+    },
+    include: [
+      {
+        model: PictureModel,
+        as: "pictures",
+      },
+    ],
+    limit,
+    order: [["createdAt", "DESC"]],
+  });
+
+  const listingIds = records.map((record) => record.id);
+
+  const { categoryMap, amenityMap } =
+    await this.loadListingRelations(listingIds);
+
+  return records.map((record) => {
+    const json = record.toJSON();
+
+    return ListingMapper.toDomain({
+      ...json,
+      categoryIds: categoryMap.get(json.id) ?? [],
+      amenityIds: amenityMap.get(json.id) ?? [],
+    });
+  });
+}
 
   // =========================
   // Search
@@ -420,19 +422,19 @@ const saved = await this.model.findByPk(id, {
     const where: any = {};
 
     console.log(
-  "[LOCATION DEBUG] Listing search where:",
-  JSON.stringify(where, null, 2)
-);
-// Location filter
-if (query.locationIds?.length) {
-  // Match any of the supplied location IDs
-  where.locationId = {
-    [Op.in]: query.locationIds,
-  };
-} else if (query.locationId) {
-  // Backward compatibility: support a single location ID
-  where.locationId = query.locationId;
-}
+      "[LOCATION DEBUG] Listing search where:",
+      JSON.stringify(where, null, 2)
+    );
+    // Location filter
+    if (query.locationIds?.length) {
+      // Match any of the supplied location IDs
+      where.locationId = {
+        [Op.in]: query.locationIds,
+      };
+    } else if (query.locationId) {
+      // Backward compatibility: support a single location ID
+      where.locationId = query.locationId;
+    }
 
     // Customer count
     if (query.customerCount) {
@@ -461,142 +463,72 @@ if (query.locationIds?.length) {
 
     const limit = query.limit ?? 20;
     const offset = query.offset ?? 0;
-// ========================================
-// LOCATION FILTER DEBUG
-// ========================================
+    // ========================================
+    // LOCATION FILTER DEBUG
+    // ========================================
 
-console.log("\n========== LOCATION FILTER DEBUG ==========");
+    console.log("\n========== LOCATION FILTER DEBUG ==========");
 
-// 1. 查看完整 where 对象
-console.log("[DEBUG] where object:");
-console.dir(where, {
-  depth: null,
-  colors: true,
-});
+    // 1. 查看完整 where 对象
+    console.log("[DEBUG] where object:");
+    console.dir(where, {
+      depth: null,
+      colors: true,
+    });
 
-// 2. 查看 where 的所有 key（包括 Symbol）
-console.log("[DEBUG] where keys:");
-console.log(Reflect.ownKeys(where));
+    // 2. 查看 where 的所有 key（包括 Symbol）
+    console.log("[DEBUG] where keys:");
+    console.log(Reflect.ownKeys(where));
 
-// 3. 查看 locationId 条件
-console.log("[DEBUG] locationId condition:");
-console.dir(where.locationId, {
-  depth: null,
-  colors: true,
-});
+    // 3. 查看 locationId 条件
+    console.log("[DEBUG] locationId condition:");
+    console.dir(where.locationId, {
+      depth: null,
+      colors: true,
+    });
 
-// 4. 查看 locationId 条件中的所有 key（包括 Symbol）
-console.log("[DEBUG] locationId symbol keys:");
-console.log(
-  where.locationId
-    ? Reflect.ownKeys(where.locationId)
-    : []
-);
-
-// 5. 直接读取 Op.in 对应的 UUID 数组
-console.log("[DEBUG] Op.in values:");
-console.log(
-  where.locationId?.[Op.in]
-);
-
-console.log("========== END LOCATION FILTER DEBUG ==========\n");
-const records = await this.model.findAll({
-  where,
-  include: [
-    {
-      model: PictureModel,
-      as: "pictures",
-    },
-  ],
-  limit,
-  offset,
-  order: [["createdAt", "DESC"]],
-});
-
-// Diagnostic
-const target = records.find(
-  (record) => record.id === "2ebd7368-f10e-451f-a63b-c069ad38d68c"
-);
-
-console.log(
-  "[AI SEARCH RAW PICTURES]",
-  target?.toJSON()
-);
-
-    const listingIds =
-      records.map((record) => record.id);
-
-    const categoryRows =
-      listingIds.length > 0
-        ? await this.listingCategoryModel.findAll({
-            where: {
-              listingId: listingIds,
-            },
-          })
-        : [];
+    // 4. 查看 locationId 条件中的所有 key（包括 Symbol）
+    console.log("[DEBUG] locationId symbol keys:");
     console.log(
-  "[SEARCH RAW PICTURES]",
-  records.map((record) => {
-    const json = record.toJSON();
+      where.locationId
+        ? Reflect.ownKeys(where.locationId)
+        : []
+    );
 
-    return {
-      id: json.id,
-      pictures: json.pictures,
-    };
-  })
-);
-    const categoryMap =
-      new Map<string, string[]>();
+    // 5. 直接读取 Op.in 对应的 UUID 数组
+    console.log("[DEBUG] Op.in values:");
+    console.log(
+      where.locationId?.[Op.in]
+    );
 
-    for (const row of categoryRows as any[]) {
-      const list =
-        categoryMap.get(row.listingId) ?? [];
+    console.log("========== END LOCATION FILTER DEBUG ==========\n");
+    const records = await this.model.findAll({
+      where,
+      include: [
+        {
+          model: PictureModel,
+          as: "pictures",
+        },
+      ],
+      limit,
+      offset,
+      order: [["createdAt", "DESC"]],
+    });
+const listingIds = records.map((record) => record.id);
 
-      list.push(row.categoryId);
+const { categoryMap, amenityMap } =
+  await this.loadListingRelations(listingIds);
 
-      categoryMap.set(
-        row.listingId,
-        list,
-      );
-    }
-   const domainListings = records.map((record) => {
+const domainListings = records.map((record) => {
   const json = record.toJSON();
 
   return ListingMapper.toDomain({
     ...json,
     categoryIds: categoryMap.get(json.id) ?? [],
-    amenityIds: json.amenityIds ?? [],
-    pictures: (json.pictures ?? []).map(
-      (picture: any) => PictureMapper.toDomain(picture)
-    ),
+    amenityIds: amenityMap.get(json.id) ?? [],
   });
 });
 
-console.log(
-  "[SEARCH DOMAIN PICTURES]",
-  domainListings.map((listing) => ({
-    id: listing.id,
-    pictures: listing.pictures,
-  }))
-);
-
 return domainListings;
-  
-  }
-
-  // =========================
-  // Find Categories By IDs
-  // =========================
-
-  async findByIds(
-    ids: string[],
-  ): Promise<Category[]> {
-    return CategoryModel.findAll({
-      where: {
-        id: {
-          [Op.in]: ids,
-        },
-      },
-    });
   }
 }

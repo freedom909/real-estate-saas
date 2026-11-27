@@ -5,9 +5,7 @@ import { PaymentStatus } from "../value-object/payment.status";
 
 export enum PaymentProvider {
   MOCK = "MOCK",
-  STRIPE = "STRIPE",
   PAYPAY = "PAYPAY",
-  SQUARE = "SQUARE",
 }
 
 export interface PaymentProps {
@@ -38,41 +36,52 @@ export interface PaymentProps {
 
   cancelReason?: string;
   paymentIntentId?: string;
+  merchantPaymentId?: string | null;
+  paypayCodeId?: string | null;
+  redirectUrl?: string | null;
 }
 
 export class Payment {
 
-  private constructor(private props: PaymentProps) {}
-
-static create(
-  props: Omit<
-    PaymentProps,
-    | "status"
-    | "createdAt"
-    | "updatedAt"
-    | "processedAt"
-    | "completedAt"
-    | "refundedAt"
-    | "cancelReason"
-    | "paymentProvider"
-    | "transactionId"
-  > & {
-    paymentProvider?: PaymentProvider;
-    transactionId?: string;
+  private constructor(private props: PaymentProps) { }
+  private static validateAmount(amount: number): void {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new Error("Payment amount must be a positive integer in JPY");
+    }
   }
-): Payment {
-  return new Payment({
-    ...props,
-    status: PaymentStatus.PENDING,
-    paymentProvider:props.paymentProvider ?? PaymentProvider.MOCK,
-    transactionId:props.transactionId ?? `mock_${randomUUID()}`,
-    createdAt: new Date(),
-  });
-}
+  static create(
 
-static rehydrate(props: PaymentProps): Payment {
-  return new Payment(props);
-}
+    props: Omit<
+      PaymentProps,
+      | "status"
+      | "createdAt"
+      | "updatedAt"
+      | "processedAt"
+      | "completedAt"
+      | "refundedAt"
+      | "cancelReason"
+      | "paymentProvider"
+      | "transactionId"
+    > & {
+      paymentProvider?: PaymentProvider;
+      transactionId?: string;
+    }
+  ): Payment {
+
+    Payment.validateAmount(props.amount);
+    return new Payment({
+      ...props,
+      status: PaymentStatus.PENDING,
+      paymentProvider: props.paymentProvider ?? PaymentProvider.MOCK,
+      transactionId: props.transactionId ?? `mock_${randomUUID()}`,
+      createdAt: new Date(),
+    });
+  }
+
+  static rehydrate(props: PaymentProps): Payment {
+    Payment.validateAmount(props.amount);
+    return new Payment(props);
+  }
 
   // =====================
   // PENDING -> PROCESSING
@@ -158,24 +167,19 @@ static rehydrate(props: PaymentProps): Payment {
   // =====================
   // PENDING -> CANCELLED
   // =====================
-
-  cancel(
-    reason: string
-  ): void {
+  cancel(reason: string): void {
+    if (!reason || !reason.trim()) {
+      throw new Error("Payment cancellation reason is required");
+    }
 
     PaymentTransitionService.ensureTransition(
       this.props.status,
       PaymentStatus.CANCELLED
     );
 
-    this.props.status =
-      PaymentStatus.CANCELLED;
-
-    this.props.cancelReason =
-      reason;
-
-    this.props.updatedAt =
-      new Date();
+    this.props.status = PaymentStatus.CANCELLED;
+    this.props.cancelReason = reason.trim();
+    this.props.updatedAt = new Date();
   }
 
   // =====================
@@ -192,13 +196,13 @@ static rehydrate(props: PaymentProps): Payment {
   // GETTERS
   // =====================
 
-get checkInDate() {
-  return this.props.dateRange.checkInDate;//
-}
+  get checkInDate() {
+    return this.props.dateRange.checkInDate;//
+  }
 
-get checkOutDate() {
-  return this.props.dateRange.checkOutDate;
-}
+  get checkOutDate() {
+    return this.props.dateRange.checkOutDate;
+  }
 
   get id() {
     return this.props.id;
@@ -252,11 +256,23 @@ get checkOutDate() {
     return this.props.paymentIntentId;
   }
 
-  get paymentProvider() {
-  return this.props.paymentProvider;
-}
+  get merchantPaymentId() {
+    return this.props.merchantPaymentId;
+  }
 
-get transactionId() {
-  return this.props.transactionId;
-}
+  get paypayCodeId() {
+    return this.props.paypayCodeId;
+  }
+
+  get redirectUrl() {
+    return this.props.redirectUrl;
+  }
+
+  get paymentProvider() {
+    return this.props.paymentProvider;
+  }
+
+  get transactionId() {
+    return this.props.transactionId;
+  }
 }

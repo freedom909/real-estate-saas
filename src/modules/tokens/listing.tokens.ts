@@ -1,24 +1,15 @@
 export const TOKENS_LISTING = {
   models: {
     listingModel: Symbol.for("ListingModel"),
-    listingCategoriesModel: Symbol.for('ListingCategoriesModelModel'),
-    listingLocationsModel: Symbol.for('ListingLocationsModel'),
+    listingCategoriesModel: Symbol.for('ListingCategoriesModel'),
     listingAmenityModel: Symbol.for('ListingAmenityModel'),
   },
-
   policyEngine: Symbol.for("PolicyEngine"),
-  
   listingClient: Symbol.for("Listing.ListingClient"),
-
   sequelize: Symbol.for('Sequelize'),
   listing: Symbol.for('Listing'),
-
   listingCategories: Symbol.for('ListingCategories'),
-
   listingAmenity: Symbol.for('ListingAmenity'),
-
-  listingLocations: Symbol.for('ListingLocations'),
-
 
   repos: {
     listingRepository: Symbol.for('ListingRepository'),

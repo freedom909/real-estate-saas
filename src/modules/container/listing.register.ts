@@ -16,13 +16,13 @@ import AmenityAdapter from '@/core/listing/application/adapters/amenity.adapter'
 import { CategoryAdapter } from '@/core/listing/application/adapters/category.adapter';
 import { sequelize } from '@/infrastructure/config/seq';
 import { SEOAnalysisUseCase } from '@/core/listing/application/usecase/seoAnalysisUseCase';
-import ListingLocations from '@/core/listing/infrastructure/models/listingLocations.model';
+
 import ListingAmenities from '@/core/listing/infrastructure/models/listingAmenities.model';
 import ListingCategories from '@/core/listing/infrastructure/models/listingCategories.model';
 import { ListingAISuggestionRepository } from '@/core/listing/infrastructure/persistence/listing.ai.suggestion.repository';
 import GetListingByIdUseCase from '@/core/listing/application/usecase/getListingById.usecase';
 import GetFeaturedListingsUseCase from '@/core/listing/application/usecase/getFeaturedListings.usecase';
-import { TOKENS_PICTURE } from '../tokens/picture.tokens';
+
 import { PublishListingUseCase } from '@/core/listing/application/usecase/publishListing.usecase';
 import { UnpublishListingUseCase } from '@/core/listing/application/usecase/unpublish.usecase';
 import { SuspendListingUseCase } from '@/core/listing/application/usecase/SuspendListing.usecase';
@@ -57,16 +57,11 @@ export default function registerListingDependencies() {
     useValue: ListingCategories,
   });
 
-  container.register(TOKENS_PICTURE.models.pictureModel, {
-    useValue: sequelize.models.Picture,
-  });
   container.register(TOKENS_LISTING.models.listingAmenityModel, {
     useValue: ListingAmenities,
   });
 
-  container.register(TOKENS_LISTING.models.listingLocationsModel, {
-    useValue: ListingLocations,
-  });
+
 
   container.register(TOKENS_LISTING.usecase.seoAnalysisUseCase, {
     useClass: SEOAnalysisUseCase,

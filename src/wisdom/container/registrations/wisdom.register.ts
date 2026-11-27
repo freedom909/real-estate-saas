@@ -63,7 +63,7 @@ import { WisdomPipeline } from "@/wisdom/orchestration/wisdom.pipeline";
 
 import { ResponseStage } from "@/wisdom/orchestration/stage/response.stage";
 import { RoutingStage } from "@/wisdom/orchestration/stage/routing.stage";
-import { WisdomPipelineContext } from "@/wisdom/orchestration/wisdom-pipeline.context";
+
 import { ExecutionStage } from "@/wisdom/orchestration/stage/execution.stage";
 import { SemanticStage } from "@/wisdom/orchestration/stage/semantic.stage";
 import { NormalizeIntentStage } from "@/wisdom/orchestration/stage/normalizeIntent.stage";
@@ -119,13 +119,11 @@ export function registerWisdom() {
   container.register(WISDOM_TOKENS.responseStage, { useClass: ResponseStage });
   // Routing
   container.register(WISDOM_TOKENS.router, { useClass: AgentRouter });
-  container.register(WISDOM_TOKENS.executionStage, { useClass: ExecutionStage });
+  
   container.register(WISDOM_TOKENS.normalizeIntentStage, { useClass: NormalizeIntentStage });
   container.register(WISDOM_TOKENS.knowledgeStage, { useClass: KnowledgeStage });
   container.register(WISDOM_TOKENS.summaryStage, { useClass: SummaryStage });
   container.register(WISDOM_TOKENS.artifactMemoryStage, { useClass: ArtifactMemoryStage });
-  //Resolver
-container.register(WISDOM_TOKENS.referenceResolver, { useClass: ReferenceResolver });
  
   // Agents
   container.register(WISDOM_TOKENS.agents.listingAgent, { useClass: ListingAgent });

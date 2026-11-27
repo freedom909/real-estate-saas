@@ -155,14 +155,21 @@ export default class CreateListingUseCase {
     // Validate amenities
     // =========================
 
+
+    // =========================
+    // Validate amenities
+    // =========================
+
     const amenityIds = input.amenityIds ?? [];
 
     if (amenityIds.length > 0) {
       const validAmenityIds =
-        await this.amenityAdapter.getValidIds(amenityIds.map(Number));
+        await this.amenityAdapter.getValidIds(amenityIds);
+
+      const validAmenityIdSet = new Set(validAmenityIds);
 
       const invalidAmenityIds = amenityIds.filter(
-        (id) => !validAmenityIds.includes(Number(id)),
+        (id) => !validAmenityIdSet.has(id),
       );
 
       if (invalidAmenityIds.length > 0) {
@@ -171,6 +178,7 @@ export default class CreateListingUseCase {
         );
       }
     }
+
 
     // =========================
     // Validate categories
@@ -235,7 +243,7 @@ export default class CreateListingUseCase {
     const listing = new Listing({
       id: listingId,
       status: ListingStatus.DRAFT,
-      
+
       title: new Title(input.title),
       description: new Description(input.description),
       tenantId: input.tenantId,

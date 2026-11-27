@@ -48,7 +48,7 @@ Reviews your current project through a founder lens:
 3. Score: product-market fit signals (0-10)
    - Usage growth trajectory
    - Retention indicators (repeat contributors, return users)
-   - Revenue signals (pricing page, billing code, Stripe integration)
+   - Revenue signals (pricing page, billing code, PayPay integration)
    - Competitive moat (what's hard to copy?)
 4. Identify: the one thing that would 10x this
 5. Flag: things you're building that don't matter

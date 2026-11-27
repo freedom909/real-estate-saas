@@ -89,8 +89,8 @@ COMPLETED
 
 enum BookingLifecycleStatus {
   UPCOMING
-  CURRENT
-  PAST
+  ACTIVE
+  FINISHED
 }
 
 type Booking @key(fields: "id") {

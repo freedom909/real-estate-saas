@@ -2,7 +2,14 @@
 
 // MQ/consumer/bookingConsumer.ts
 
+import { PaymentProvider } from "@/core/payment/domain/entity/payment.entity";
+import { PaymentStatus } from "@/core/payment/domain/value-object/payment.status";
+import { ITransactionManager } from "@/core/shared/domain/transaction/i-transaction-manager";
+import { TOKENS_BOOKING } from "@/modules/tokens/booking.tokens";
+import { TOKENS_PAYMENT } from "@/modules/tokens/payment.tokens";
+import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens";
 import amqp from "amqplib";
+import { container } from "tsyringe";
 
 const RABBIT_URL = "amqp://localhost:5672";
 const EXCHANGE_NAME = "booking_exchange";
@@ -16,12 +23,150 @@ const ROUTING_KEYS = [
   "owner.notification",
 ];
 
+
+interface PaymentConfirmedMessage {
+  type: "PAYMENT_CONFIRMED";
+  eventName: "PAYMENT_CONFIRMED";
+  paymentId: string;
+  bookingId: string;
+  customerId: string;
+  tenantId: string;
+  amount: number;
+}
+
+const handlePaymentConfirmed = async (
+  event: PaymentConfirmedMessage
+): Promise<void> => {
+  if (
+    !event.paymentId ||
+    !event.bookingId ||
+    !event.customerId ||
+    !event.tenantId ||
+    !Number.isSafeInteger(event.amount) ||
+    event.amount <= 0
+  ) {
+    throw new Error("Invalid PAYMENT_CONFIRMED event");
+  }
+
+  const bookingRepository = container.resolve<any>(
+    TOKENS_BOOKING.repository.bookingRepository
+  );
+
+  const paymentRepository = container.resolve<any>(
+    TOKENS_PAYMENT.repos.paymentRepository
+  );
+
+  const transactionManager = container.resolve<ITransactionManager>(
+    TOKENS_SHARED.sequelizeTransactionManager
+  );
+
+  await transactionManager.run(async () => {
+    // Lock booking first.
+    const booking =
+      await bookingRepository.findByIdForUpdateById(
+        event.bookingId
+      );
+
+    if (!booking) {
+      throw new Error(
+        `Booking not found: ${event.bookingId}`
+      );
+    }
+
+    // Lock the payment record.
+    const payment =
+      await paymentRepository.findByIdForUpdate(
+        event.paymentId
+      );
+
+    if (!payment) {
+      throw new Error(
+        `Payment not found: ${event.paymentId}`
+      );
+    }
+
+    // Validate payment identity and ownership.
+    if (
+      payment.bookingId !== event.bookingId ||
+      payment.customerId !== event.customerId ||
+      payment.tenantId !== event.tenantId ||
+      payment.amount !== event.amount
+    ) {
+      throw new Error("Payment identity or amount mismatch");
+    }
+
+    if (
+      payment.paymentProvider !== PaymentProvider.PAYPAY ||
+      payment.status !== PaymentStatus.SUCCEEDED
+    ) {
+      throw new Error(
+        "Payment is not a successful PayPay payment"
+      );
+    }
+
+    if (
+      booking.customerId !== event.customerId ||
+      booking.tenantId !== event.tenantId
+    ) {
+      throw new Error("Booking ownership mismatch");
+    }
+
+    // Idempotency: duplicate messages must not confirm twice.
+    if (booking.status === "CONFIRMED") {
+      console.log(
+        `ℹ️ Booking already confirmed: ${booking.id}`
+      );
+      return;
+    }
+
+    // Domain transition validates the current status.
+    booking.confirm();
+
+    await bookingRepository.save(booking);
+
+    console.log(
+      `✅ Booking confirmed after PayPay payment: ${booking.id}`
+    );
+  });
+};
+
+const processPaymentConfirmed = async (
+  msg: amqp.ConsumeMessage | null
+): Promise<void> => {
+  if (!msg) return;
+
+  try {
+    const event = JSON.parse(
+      msg.content.toString()
+    ) as PaymentConfirmedMessage;
+
+    if (
+      event.type !== "PAYMENT_CONFIRMED" &&
+      event.eventName !== "PAYMENT_CONFIRMED"
+    ) {
+      throw new Error("Unexpected payment event type");
+    }
+
+    await handlePaymentConfirmed(event);
+
+    channel.ack(msg);
+  } catch (error) {
+    console.error(
+      "❌ Payment confirmation processing failed:",
+      error
+    );
+
+    // Retry rather than silently dropping a payment confirmation.
+    channel.nack(msg, false, true);
+  }
+};
+
 // MQ/consumer/bookingConsumer.ts
 let connection: amqp.Connection;
 let channel: amqp.Channel;
 
 const QUEUE = "booking_queue";
-
+const PAYMENT_CONFIRMED_QUEUE = "payment_confirmed_queue";
 export const initializeConsumer = async () => {
   try {
     const connection = await amqp.connect(process.env.RABBITMQ_URL!);
@@ -31,7 +176,9 @@ export const initializeConsumer = async () => {
     await channel.assertQueue(QUEUE, {
       durable: true,
     });
-
+    await channel.assertQueue(PAYMENT_CONFIRMED_QUEUE, {
+      durable: true,
+    });
     console.log("✅ RabbitMQ connected & channel created (booking notifications)");
   } catch (error) {
     console.error("❌ RabbitMQ init error:", error);
@@ -104,7 +251,14 @@ export const startConsuming = async () => {
   }
 
   await channel.consume(QUEUE, processBookingEvent);
+await channel.consume(
+  PAYMENT_CONFIRMED_QUEUE,
+  processPaymentConfirmed
+);
 
+console.log(
+  `📥 Listening for ${PAYMENT_CONFIRMED_QUEUE}`
+);
   console.log("📥 Waiting for messages...");
 };
 

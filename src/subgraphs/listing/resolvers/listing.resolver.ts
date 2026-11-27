@@ -25,7 +25,7 @@ import { Action } from "@/core/authorization/domain/action";
 import { Resource } from "@/core/authorization/domain/resource";
 import { resolveAuthorizationIdentity } from "@/core/authorization/authorizationIdentity.resolver";
 import GetFeaturedListingsUseCase from "@/core/listing/application/usecase/getFeaturedListings.usecase";
-import { ListingStatus } from "@/core/listing/domain/value-objects/listing.status";
+
 import { SuspendListingUseCase } from "@/core/listing/application/usecase/SuspendListing.usecase";
 import { UnpublishListingUseCase } from "@/core/listing/application/usecase/unpublish.usecase";
 import { PublishListingUseCase } from "@/core/listing/application/usecase/publishListing.usecase";

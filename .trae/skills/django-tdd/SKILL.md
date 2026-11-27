@@ -560,7 +560,7 @@ class TestPaymentView:
 
     @patch('apps.payments.services.stripe')
     def test_successful_payment(self, mock_stripe, client, user, product):
-        """Test successful payment with mocked Stripe."""
+        """Test successful payment with mocked Paypay."""
         # Configure mock
         mock_stripe.Charge.create.return_value = {
             'id': 'ch_123',

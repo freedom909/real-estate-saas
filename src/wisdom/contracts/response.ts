@@ -28,6 +28,7 @@ export interface WisdomArtifact {
 }
 
 export interface WisdomMetadata {
+  error?: boolean;
   durationMs?: number;
   model?: string;
   executedSteps?: string[];

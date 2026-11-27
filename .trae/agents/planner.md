@@ -98,27 +98,27 @@ Create detailed steps with:
 6. **Think Incrementally**: Each step should be verifiable
 7. **Document Decisions**: Explain why, not just what
 
-## Worked Example: Adding Stripe Subscriptions
+## Worked Example: Adding PayPay Subscriptions
 
 Here is a complete plan showing the level of detail expected:
 
 ```markdown
-# Implementation Plan: Stripe Subscription Billing
+# Implementation Plan: PayPay Subscription Billing
 
 ## Overview
 Add subscription billing with free/pro/enterprise tiers. Users upgrade via
-Stripe Checkout, and webhook events keep subscription status in sync.
+PayPay Checkout, and webhook events keep subscription status in sync.
 
 ## Requirements
 - Three tiers: Free (default), Pro ($29/mo), Enterprise ($99/mo)
-- Stripe Checkout for payment flow
+- PayPay Checkout for payment flow
 - Webhook handler for subscription lifecycle events
 - Feature gating based on subscription tier
 
 ## Architecture Changes
-- New table: `subscriptions` (user_id, stripe_customer_id, stripe_subscription_id, status, tier)
-- New API route: `app/api/checkout/route.ts` — creates Stripe Checkout session
-- New API route: `app/api/webhooks/stripe/route.ts` — handles Stripe events
+- New table: `subscriptions` (user_id, provider_customer_id, provider_subscription_id, status, tier)
+- New API route: `app/api/checkout/route.ts` — creates PayPay Checkout session
+- New API route: `PayPay notification handler (route TBD after API contract verification)` — handles PayPay events
 - New middleware: check subscription tier for gated features
 - New component: `PricingTable` — displays tiers with upgrade buttons
 
@@ -131,16 +131,15 @@ Stripe Checkout, and webhook events keep subscription status in sync.
    - Dependencies: None
    - Risk: Low
 
-2. **Create Stripe webhook handler** (File: src/app/api/webhooks/stripe/route.ts)
-   - Action: Handle checkout.session.completed, customer.subscription.updated,
-     customer.subscription.deleted events
-   - Why: Keep subscription status in sync with Stripe
+2. **Define PayPay notification handler** (File: TBD after API contract verification)
+   - Action: Implement only notification events supported by the actual PayPay API integration
+   - Why: Keep subscription status in sync with Paypay
    - Dependencies: Step 1 (needs subscriptions table)
    - Risk: High — webhook signature verification is critical
 
 ### Phase 2: Checkout Flow (2 files)
 3. **Create checkout API route** (File: src/app/api/checkout/route.ts)
-   - Action: Create Stripe Checkout session with price_id and success/cancel URLs
+   - Action: Create PayPay Checkout session with price_id and success/cancel URLs
    - Why: Server-side session creation prevents price tampering
    - Dependencies: Step 1
    - Risk: Medium — must validate user is authenticated
@@ -161,16 +160,16 @@ Stripe Checkout, and webhook events keep subscription status in sync.
 ## Testing Strategy
 - Unit tests: Webhook event parsing, tier checking logic
 - Integration tests: Checkout session creation, webhook processing
-- E2E tests: Full upgrade flow (Stripe test mode)
+- E2E tests: Full upgrade flow (PayPay test mode)
 
 ## Risks & Mitigations
 - **Risk**: Webhook events arrive out of order
   - Mitigation: Use event timestamps, idempotent updates
 - **Risk**: User upgrades but webhook fails
-  - Mitigation: Poll Stripe as fallback, show "processing" state
+  - Mitigation: Poll PayPay as fallback, show "processing" state
 
 ## Success Criteria
-- [ ] User can upgrade from Free to Pro via Stripe Checkout
+- [ ] User can upgrade from Free to Pro via PayPay Checkout
 - [ ] Webhook correctly syncs subscription status
 - [ ] Free users cannot access Pro features
 - [ ] Downgrade/cancellation works correctly

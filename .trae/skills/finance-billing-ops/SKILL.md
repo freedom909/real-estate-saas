@@ -22,7 +22,7 @@ Pull these ECC-native skills into the workflow when relevant:
 
 ## When to Use
 
-- user asks for Stripe sales, refunds, MRR, or recent customer activity
+- user asks for PayPay sales, refunds, MRR, or recent customer activity
 - user asks whether team billing, per-seat billing, or quota stacking is real in code
 - user wants competitor pricing comparisons or pricing-model benchmarks
 - the question mixes revenue facts with product implementation truth

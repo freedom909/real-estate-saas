@@ -81,7 +81,7 @@ const CORS_ORIGIN_ALLOWED = (
 async function start() {
   // Connect to MongoDB for REST routes (tenant API)
   const { default: mongoose } = await import("mongoose");
-  const mongoUri = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/nakano";
+  const mongoUri = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/sendai";
   await mongoose.connect(mongoUri, {
     serverSelectionTimeoutMS: 8_000,
     heartbeatFrequencyMS: 5_000,

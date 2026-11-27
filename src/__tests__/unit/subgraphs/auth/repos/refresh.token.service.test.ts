@@ -35,7 +35,7 @@ interface RiskResult {
 const mockSessionService = {
   findBySessionId: jest.fn<(id: string) => Promise<Session | null>>(),
   updateRefreshTokenId: jest.fn<(id: string, jti: string) => Promise<void>>(),
-  revokeSession: jest.fn<(id: string) => Promise<void>>(),
+  revokeSession: jest.fn<(userId: string, sessionId: string) => Promise<void>>(),
   revokeFamily: jest.fn<(id: string) => Promise<void>>(),
 };
 
@@ -90,7 +90,7 @@ class RefreshTokenService {
       if (risk.shouldFreeze) {
         await this.sessionService.revokeFamily(session.familyId);
       } else {
-        await this.sessionService.revokeSession(session.id);
+        await this.sessionService.revokeSession(session.userId, session.id);
       }
 
       throw new Error("Invalid refresh token (Reuse Detected)");
@@ -248,7 +248,10 @@ describe("RefreshTokenService", () => {
 
     expect(mockRiskRepo.logEvent).toHaveBeenCalled();
 
-    expect(mockSessionService.revokeSession).toHaveBeenCalledWith("sess-123");
+    expect(mockSessionService.revokeSession).toHaveBeenCalledWith(
+      "user-1",
+      "sess-123"
+    );
 
     expect(mockSessionService.revokeFamily).not.toHaveBeenCalled();
   });

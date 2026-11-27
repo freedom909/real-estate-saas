@@ -1,5 +1,6 @@
 // src/wisdom/resolvers/aiRequest.factory.ts
 
+
 import crypto from "crypto";
 import { inject, injectable } from "tsyringe";
 
@@ -14,10 +15,6 @@ export class AIRequestFactory {
     @inject(WISDOM_TOKENS.memory.sessionStore)
     private readonly sessionStore: MemorySessionStore,
   ) {}
-
-  // ====================================================
-  // Factory
-  // ====================================================
 
   create(
     source: "web" | "mobile" | "voice",
@@ -46,15 +43,18 @@ export class AIRequestFactory {
     const user = payload.identity?.user;
     const userId = user?.userId ?? "anonymous";
 
+    const sessionId =
+      payload.runtime?.session?.id || crypto.randomUUID();
+
     const memoryContext: MemoryContext = {
       userId,
-      sessionId: payload.runtime?.session?.id ?? "default",
+      sessionId,
       session: {},
     };
 
-    const session = this.sessionStore.getOrCreate(memoryContext.sessionId);
+    const session = this.sessionStore.getOrCreate(sessionId);
 
-    console.log("Loaded session:", session);
+    console.log("Loaded GraphQL session:", sessionId);
 
     return {
       message: payload.message,
@@ -75,14 +75,13 @@ export class AIRequestFactory {
           source: "web",
           locale: payload.runtime?.locale,
           timezone: payload.runtime?.timezone,
-          sessionId: payload.runtime?.session?.id ?? "default",
+          sessionId,
         },
 
         resources: {
           ...(payload.resources ?? {}),
           searchResults: session?.searchResults ?? [],
           bookingDraft: session?.bookingDraft ?? {},
-          
         },
 
         trace: {
@@ -100,20 +99,25 @@ export class AIRequestFactory {
     const user = payload.identity?.user;
     const userId = user?.userId ?? "anonymous";
 
+    const sessionId =
+      payload.runtime?.session?.id || crypto.randomUUID();
+
     const memoryContext: MemoryContext = {
       userId,
-      sessionId: payload.runtime?.session?.id ?? "default",
+      sessionId,
       session: {},
     };
 
-    const session = this.sessionStore.getOrCreate(memoryContext.sessionId);
+    const session = this.sessionStore.getOrCreate(sessionId);
+
+    console.log("Loaded Mobile session:", sessionId);
 
     return {
       message: payload.message,
 
       context: {
         identity: {
-          user: user,
+          user,
           tenant: payload.identity?.tenant,
         },
 
@@ -121,7 +125,7 @@ export class AIRequestFactory {
           source: "mobile",
           locale: payload.runtime?.locale,
           timezone: payload.runtime?.timezone,
-          sessionId: payload.runtime?.session?.id ?? "default",
+          sessionId,
 
           device: {
             type: "mobile",
@@ -137,7 +141,6 @@ export class AIRequestFactory {
           ...(payload.resources ?? {}),
           searchResults: session?.searchResults ?? [],
           bookingDraft: session?.bookingDraft ?? {},
-          
         },
 
         trace: {
@@ -155,35 +158,40 @@ export class AIRequestFactory {
     const user = payload.identity?.user;
     const userId = user?.userId ?? "anonymous";
 
+    const sessionId =
+      payload.runtime?.session?.id || crypto.randomUUID();
+
     const memoryContext: MemoryContext = {
       userId,
-      sessionId: payload.runtime?.session?.id ?? "default",
+      sessionId,
       session: {},
     };
 
-    const session = this.sessionStore.getOrCreate(memoryContext.sessionId);
+    const session = this.sessionStore.getOrCreate(sessionId);
 
-    console.log("Loaded session:", session);
+    console.log("Loaded Voice session:", sessionId);
 
     return {
       message: payload.transcript,
 
       context: {
-        identity: {
-          user: user
-            ? {
-                id: user.userId,
-              }
-            : undefined,
-          tenant: payload.tenant,
-        },
+identity: {
+  user: user
+    ? {
+        id: user.userId,
+        email: user.email,
+        role: user.role,
+      }
+    : undefined,
+
+  tenant: payload.identity?.tenant ?? null,
+},
 
         runtime: {
           source: "voice",
-          locale: payload.locale,
-          timezone: payload.timezone,
-
-          sessionId: payload.runtime?.session?.id ?? "default",
+          locale: payload.runtime?.locale,
+          timezone: payload.runtime?.timezone,
+          sessionId,
 
           device: {
             type: "voice",
@@ -198,7 +206,6 @@ export class AIRequestFactory {
           ...(payload.resources ?? {}),
           searchResults: session?.searchResults ?? [],
           bookingDraft: session?.bookingDraft ?? {},
-        
         },
 
         trace: {

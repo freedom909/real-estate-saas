@@ -14,7 +14,7 @@ import { TenantCreatedEvent } from "../../domain/events/tenant.events";
 import { TOKENS_TENANT } from "@/modules/tokens/tenant.tokens";
 import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens";
 
-import { ITransactionManager } from "@/core/shared/application/transaction/i-transaction-manager";
+import { ITransactionManager } from "@/core/shared/domain/transaction/i-transaction-manager";
 
 @injectable()
 export class CreateTenantUseCase {

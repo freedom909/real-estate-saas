@@ -1,4 +1,4 @@
-// FILE: src/subgraphs/amenity/infrastructure/models/amenity.model.ts
+// FILE: src/core/amenity/infrastructure/models/amenityModel.ts
 
 import { Model, DataTypes } from 'sequelize';
 import { sequelize } from '@/infrastructure/config/seq';
@@ -10,6 +10,7 @@ AmenityModel.init({
   id: {
     type: DataTypes.UUID,
     primaryKey: true,
+    allowNull: false,
   },
 
   name: {

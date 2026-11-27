@@ -19,13 +19,9 @@ import { BookingOptimizationTool } from "@/core/booking/infrastructure/tools/boo
 import { BookingOptimizationAgent } from "@/core/booking/bookingOptimizationAgent";
 import { BookingFraudTool } from "@/core/booking/infrastructure/tools/bookingFraud.tool";
 import { BookingFraudAgent } from "@/core/booking/bookingFraud.agent";
-import { TOKENS_BOOKING } from "../tokens/booking.tokens";
 import { BookingACL } from "@/core/booking/domain/entities/contexts/BookingACL";
 import { ReviewAnalysisAgent } from "@/core/review/application/agents/reviewAnalysis.agent";
 import { RunReviewAgentUseCase } from "@/core/review/application/runReviewAgentUseCase";
-import { CancelBookingUseCase } from "@/core/booking/application/usecases/cancel-booking.usecase";
-import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
-import { BookingRepository } from "@/core/booking/infrastructure/repos/bookingRepository";
 
 import { AnalyzeListingTool } from "@/wisdom/tools/analyzeListing.tool";
 import { CategoryOptimizationTool } from "@/wisdom/tools/categoryOptimizationTool";
@@ -107,18 +103,6 @@ container.register(TOKENS_AI.acl.bookingACL, {
 
 container.register(TOKENS_AI.acl.reviewACL, {
   useClass: ReviewACL,
-});
-
-container.register(TOKENS_BOOKING.usecase.cancelBookingUseCase, {
-  useClass: CancelBookingUseCase,
-});
-
-container.register(TOKENS_BOOKING.usecase.createBookingUseCase, {
-  useClass: CreateBookingUseCase,
-});
-
-container.register(TOKENS_BOOKING.repository.bookingRepository, {
-  useClass: BookingRepository,
 });
 
 }

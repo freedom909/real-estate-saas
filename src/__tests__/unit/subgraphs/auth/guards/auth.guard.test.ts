@@ -1,5 +1,7 @@
+
 import "reflect-metadata";
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+
+import { describe, it, expect, beforeEach, jest } from "@jest/globals";
 
 function createMockReq(headers: Record<string, string> = {}) {
   return {
@@ -15,6 +17,7 @@ function createMockRes() {
     status: jest.fn().mockReturnThis(),
     json: jest.fn().mockReturnThis(),
   };
+
   return res;
 }
 
@@ -28,184 +31,479 @@ describe("AuthGuard", () => {
   let mockSessionRepo: any;
   let mockBlacklist: any;
 
+  const validPayload = {
+    sub: "user-1",
+    sessionId: "sess-1",
+    type: "access",
+    jti: "jti-1",
+  };
+
+  const createActiveSession = (overrides: Record<string, any> = {}) => ({
+    id: "sess-1",
+    userId: "user-1",
+    revoked: false,
+    revokedAt: null,
+    status: "ACTIVE",
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    ...overrides,
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
-    mockJwtService = { verify: jest.fn() };
-    mockSessionRepo = { findById: jest.fn() };
-    mockBlacklist = { isBlacklisted: jest.fn() };
+
+    mockJwtService = {
+      verify: jest.fn(),
+    };
+
+    mockSessionRepo = {
+      findActiveBySessionId: jest.fn(),
+    };
+
+    mockBlacklist = {
+      isBlacklisted: jest.fn(),
+    };
 
     const { AuthGuard } = require("@/subgraphs/auth/guards/auth.guard");
-    authGuard = new AuthGuard(mockJwtService, mockSessionRepo, mockBlacklist);
+
+    authGuard = new AuthGuard(
+      mockJwtService,
+      mockSessionRepo,
+      mockBlacklist
+    );
   });
 
   describe("validate", () => {
-    it("should return userId and sessionId for valid token", async () => {
-      const payload = {
-        sub: "user-1",
-        sessionId: "sess-1",
-        type: "access",
-        jti: "jti-1",
-      };
-      mockJwtService.verify.mockResolvedValue(payload);
-      mockSessionRepo.findById.mockResolvedValue({ id: "sess-1", revokedAt: null });
+    it("should return userId and sessionId for valid token and active session", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
       mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
-      const req = createMockReq({ authorization: "Bearer valid-token" });
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession()
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer valid-token",
+      });
+
       const result = await authGuard.validate(req);
 
-      expect(result).toEqual({ userId: "user-1", sessionId: "sess-1" });
+      expect(result).toEqual({
+        userId: "user-1",
+        sessionId: "sess-1",
+      });
+
+      expect(mockSessionRepo.findActiveBySessionId).toHaveBeenCalledWith(
+        "sess-1",
+        "user-1"
+      );
     });
 
-    it("should throw when no authorization header", async () => {
+    it("should reject missing authorization header", async () => {
       const req = createMockReq();
 
-      await expect(authGuard.validate(req)).rejects.toThrow("No authorization header");
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("No authorization header");
     });
 
-    it("should throw when authorization header doesn't start with Bearer", async () => {
-      const req = createMockReq({ authorization: "Basic abc123" });
+    it("should reject non-Bearer authorization header", async () => {
+      const req = createMockReq({
+        authorization: "Basic abc123",
+      });
 
-      await expect(authGuard.validate(req)).rejects.toThrow("No authorization header");
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("No authorization header");
     });
 
-    it("should throw when token type is not access", async () => {
-      mockJwtService.verify.mockResolvedValue({
-        sub: "user-1",
-        sessionId: "sess-1",
+    it("should reject empty Bearer token", async () => {
+      const req = createMockReq({
+        authorization: "Bearer   ",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Invalid authorization token");
+    });
+
+    it("should reject invalid JWT", async () => {
+      mockJwtService.verify.mockImplementation(() => {
+        throw new Error("jwt invalid");
+      });
+
+      const req = createMockReq({
+        authorization: "Bearer invalid-token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Invalid or expired token");
+    });
+
+    it("should reject refresh token", async () => {
+      mockJwtService.verify.mockReturnValue({
+        ...validPayload,
         type: "refresh",
-        jti: "jti-1",
       });
-      mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
 
-      await expect(authGuard.validate(req)).rejects.toThrow("Invalid token type");
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Invalid token type");
     });
 
-    it("should throw when sessionId is missing", async () => {
-      mockJwtService.verify.mockResolvedValue({
-        sub: "user-1",
-        type: "access",
-        jti: "jti-1",
+    it("should reject missing user ID", async () => {
+      mockJwtService.verify.mockReturnValue({
+        ...validPayload,
+        sub: "",
       });
-      mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
 
-      await expect(authGuard.validate(req)).rejects.toThrow("Missing session ID");
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Missing user ID");
     });
 
-    it("should throw when token is blacklisted", async () => {
-      mockJwtService.verify.mockResolvedValue({
-        sub: "user-1",
-        sessionId: "sess-1",
-        type: "access",
-        jti: "jti-1",
+    it("should reject missing session ID", async () => {
+      mockJwtService.verify.mockReturnValue({
+        ...validPayload,
+        sessionId: "",
       });
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Missing session ID");
+    });
+
+    it("should reject blacklisted token", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
       mockBlacklist.isBlacklisted.mockResolvedValue(true);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
 
-      await expect(authGuard.validate(req)).rejects.toThrow("Token blacklisted");
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Token blacklisted");
+
+      expect(
+        mockSessionRepo.findActiveBySessionId
+      ).not.toHaveBeenCalled();
     });
 
-    it("should throw when session not found", async () => {
-      mockJwtService.verify.mockResolvedValue({
-        sub: "user-1",
-        sessionId: "sess-1",
-        type: "access",
-        jti: "jti-1",
-      });
-      mockSessionRepo.findById.mockResolvedValue(null);
+    it("should reject session not found", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
       mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(null);
 
-      await expect(authGuard.validate(req)).rejects.toThrow("Session invalid or revoked");
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
     });
 
-    it("should throw when session is revoked", async () => {
-      mockJwtService.verify.mockResolvedValue({
-        sub: "user-1",
-        sessionId: "sess-1",
-        type: "access",
-        jti: "jti-1",
-      });
-      mockSessionRepo.findById.mockResolvedValue({
-        id: "sess-1",
-        revokedAt: new Date(),
-      });
+    it("should reject session belonging to another user", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
       mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession({
+          userId: "another-user",
+        })
+      );
 
-      await expect(authGuard.validate(req)).rejects.toThrow("Session invalid or revoked");
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
+    });
+
+    it("should reject mismatched session ID", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession({
+          id: "another-session",
+        })
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
+    });
+
+    it("should reject revoked session", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession({
+          revoked: true,
+          revokedAt: new Date(),
+          status: "REVOKED",
+        })
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
+    });
+
+    it("should reject expired session", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession({
+          expiresAt: new Date(Date.now() - 1000),
+        })
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
+    });
+
+    it("should reject session without expiration date", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession({
+          expiresAt: null,
+        })
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Session invalid or revoked");
+    });
+
+    it("should propagate blacklist infrastructure errors", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockRejectedValue(
+        new Error("Redis unavailable")
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("Redis unavailable");
+    });
+
+    it("should propagate session repository infrastructure errors", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockRejectedValue(
+        new Error("MongoDB unavailable")
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      await expect(
+        authGuard.validate(req)
+      ).rejects.toThrow("MongoDB unavailable");
     });
   });
 
   describe("middleware", () => {
-    it("should call next with user on req for valid token", async () => {
-      const payload = {
-        sub: "user-1",
-        sessionId: "sess-1",
-        type: "access",
-        jti: "jti-1",
-      };
-      mockJwtService.verify.mockResolvedValue(payload);
+    it("should attach authenticated user and call next", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
 
-      const req = createMockReq({ authorization: "Bearer valid-token" });
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(
+        createActiveSession()
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer valid-token",
+      });
+
       const res = createMockRes();
       const next = createMockNext();
 
       const middleware = authGuard.middleware();
+
       await middleware(req, res, next);
 
-      expect(next).toHaveBeenCalled();
       expect((req as any).user).toEqual({
         userId: "user-1",
         sessionId: "sess-1",
         type: "access",
       });
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledWith();
+      expect(res.status).not.toHaveBeenCalled();
     });
 
-    it("should return 401 for missing auth header", async () => {
+    it("should return 401 for missing authorization header", async () => {
       const req = createMockReq();
+
       const res = createMockRes();
       const next = createMockNext();
 
-      const middleware = authGuard.middleware();
-      await middleware(req, res, next);
+      await authGuard.middleware()(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: "Missing Authorization header" });
+
+      expect(res.json).toHaveBeenCalledWith({
+        error: "No authorization header",
+      });
+
       expect(next).not.toHaveBeenCalled();
     });
 
-    it("should return 401 for invalid token (non-UnauthorizedError)", async () => {
-      mockJwtService.verify.mockRejectedValue(new Error("jwt invalid"));
+    it("should return 401 for invalid JWT", async () => {
+      mockJwtService.verify.mockImplementation(() => {
+        throw new Error("jwt invalid");
+      });
 
-      const req = createMockReq({ authorization: "Bearer invalid" });
+      const req = createMockReq({
+        authorization: "Bearer invalid-token",
+      });
+
       const res = createMockRes();
       const next = createMockNext();
 
-      const middleware = authGuard.middleware();
-      await middleware(req, res, next);
+      await authGuard.middleware()(req, res, next);
 
-      // The error is not UnauthorizedError, so it goes to next(err)
-      expect(next).toHaveBeenCalledWith(expect.any(Error));
+      expect(res.status).toHaveBeenCalledWith(401);
+
+      expect(res.json).toHaveBeenCalledWith({
+        error: "Invalid or expired token",
+      });
+
+      expect(next).not.toHaveBeenCalled();
     });
 
-    it("should call next with error for non-UnauthorizedError", async () => {
-      mockJwtService.verify.mockRejectedValue(new Error("Unexpected error"));
+    it("should return 401 for invalid session", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
 
-      const req = createMockReq({ authorization: "Bearer token" });
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockResolvedValue(null);
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
       const res = createMockRes();
       const next = createMockNext();
 
-      const middleware = authGuard.middleware();
-      await middleware(req, res, next);
+      await authGuard.middleware()(req, res, next);
 
-      expect(next).toHaveBeenCalledWith(expect.any(Error));
+      expect(res.status).toHaveBeenCalledWith(401);
+
+      expect(res.json).toHaveBeenCalledWith({
+        error: "Session invalid or revoked",
+      });
+
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("should pass Redis infrastructure errors to next", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockRejectedValue(
+        new Error("Redis unavailable")
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      const res = createMockRes();
+      const next = createMockNext();
+
+      await authGuard.middleware()(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "Redis unavailable",
+        })
+      );
+
+      expect(res.status).not.toHaveBeenCalled();
+    });
+
+    it("should pass MongoDB infrastructure errors to next", async () => {
+      mockJwtService.verify.mockReturnValue(validPayload);
+
+      mockBlacklist.isBlacklisted.mockResolvedValue(false);
+
+      mockSessionRepo.findActiveBySessionId.mockRejectedValue(
+        new Error("MongoDB unavailable")
+      );
+
+      const req = createMockReq({
+        authorization: "Bearer token",
+      });
+
+      const res = createMockRes();
+      const next = createMockNext();
+
+      await authGuard.middleware()(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "MongoDB unavailable",
+        })
+      );
+
+      expect(res.status).not.toHaveBeenCalled();
     });
   });
 });

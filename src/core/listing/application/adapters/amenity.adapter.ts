@@ -1,7 +1,14 @@
+// FILE: src/subgraphs/listing/adapters/amenity.adapter.ts
+
+
 import { IAmenityAdapter } from "./IAmenity.adapter";
 
 class AmenityAdapter implements IAmenityAdapter {
-  async getValidIds(ids: number[]): Promise<number[]> {
+  async getValidIds(ids: string[]): Promise<string[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+
     const res = await fetch("http://localhost:4090/graphql", {
       method: "POST",
       headers: {
@@ -19,9 +26,23 @@ class AmenityAdapter implements IAmenityAdapter {
       }),
     });
 
+    if (!res.ok) {
+      throw new Error(
+        `Amenity service request failed: ${res.status}`
+      );
+    }
+
     const json = await res.json();
-console.log(JSON.stringify(json, null, 2));
-    return json.data?.amenitiesByIds?.map((a: any) => a.id) ?? [];
+
+    if (json.errors?.length) {
+      throw new Error(
+        `Amenity service error: ${json.errors[0].message}`
+      );
+    }
+
+    return (json.data?.amenitiesByIds ?? []).map(
+      (amenity: { id: string }) => String(amenity.id)
+    );
   }
 }
 

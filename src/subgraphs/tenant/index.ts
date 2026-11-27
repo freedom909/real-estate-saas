@@ -32,7 +32,7 @@ console.log(
 // 🥭 1️⃣ Mongo
 const mongoUri =
   process.env.MONGO_URI ||
-  "mongodb://localhost:27017/nakano";
+  "mongodb://localhost:27017/sendai";
 
 console.log(
   "TENANT MONGO SOURCE =",

@@ -1,13 +1,13 @@
 const mysql = require('mysql2/promise');
 const { MongoClient } = require('mongodb');
 
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/nakano';
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/sendai';
 const MYSQL_CONFIG = {
   host: 'localhost',
   port: 3307,
   user: 'root',
   password: 'princess',
-  database: 'nakano'
+  database: 'sendai'
 };
 
 async function createAdmins() {

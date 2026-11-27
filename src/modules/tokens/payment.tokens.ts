@@ -1,30 +1,46 @@
+
 export const TOKENS_PAYMENT = {
-    repos: {
-        paymentRepository: Symbol.for("PaymentRepository")
-    },
+  provider: {
+    payPayClient: Symbol.for("PayPayClient"),
+  },
 
-    usecase: {
-        createPaymentUseCase:
-            Symbol.for("CreatePaymentUseCase"),
+  repos: {
+    paymentRepository: Symbol.for("PaymentRepository"),
+  },
 
-        processPaymentUseCase:
-            Symbol.for("ProcessPaymentUseCase"),
+  usecase: {
+    createPaymentUseCase:
+      Symbol.for("CreatePaymentUseCase"),
 
-        refundPaymentUseCase:
-            Symbol.for("RefundPaymentUseCase"),
+    createPayPayPaymentUseCase:
+      Symbol.for("CreatePayPayPaymentUseCase"),
 
-        cancelPaymentUseCase:
-            Symbol.for("CancelPaymentUseCase"),
-        confirmPaymentUseCase:
-            Symbol.for("ConfirmPaymentUseCase"),
-        getPaymentByBookingIdUseCase:
-            Symbol.for("GetPaymentByBookingIdUseCase"),
-        getPaymentsByCustomerUseCase:
-            Symbol.for("GetPaymentsByCustomerUseCase"),
-        failPaymentUseCase:
-            Symbol.for("FailPaymentUseCase"),
-    },
-    event: {
-        paymentMQEventBus: Symbol.for("PaymentMQEventBus")
-    }
-}
+    verifyPayPayPaymentUseCase:
+      Symbol.for("VerifyPayPayPaymentUseCase"),
+
+    processPaymentUseCase:
+      Symbol.for("ProcessPaymentUseCase"),
+
+    refundPaymentUseCase:
+      Symbol.for("RefundPaymentUseCase"),
+
+    cancelPaymentUseCase:
+      Symbol.for("CancelPaymentUseCase"),
+
+    confirmPaymentUseCase:
+      Symbol.for("ConfirmPaymentUseCase"),
+
+    getPaymentByBookingIdUseCase:
+      Symbol.for("GetPaymentByBookingIdUseCase"),
+
+    getPaymentsByCustomerUseCase:
+      Symbol.for("GetPaymentsByCustomerUseCase"),
+
+    failPaymentUseCase:
+      Symbol.for("FailPaymentUseCase"),
+  },
+
+  event: {
+    paymentMQEventBus: Symbol.for("PaymentMQEventBus"),
+  },
+};

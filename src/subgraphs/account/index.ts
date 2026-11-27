@@ -21,7 +21,7 @@ import { ApolloServerPluginDrainHttpServer } from "@apollo/server/plugin/drainHt
 import { container } from "tsyringe";
 
 import { resolvers } from "./account.resolver";
-import { sequelize } from "@/infrastructure/config/seq";
+
 import authRegister from "../../modules/container/auth.register";
 import { registerUserDependencies } from "../user/registerUserDependencies";
 import registerAccountDependencies from "@/modules/container/account.register";
@@ -37,7 +37,7 @@ registerUserDependencies(container);
 
 
 console.info("Account subgraph configuration loaded");
-// await sequelize.sync({alter:true})
+
 const typeDefs = gql(
   readFileSync(
     path.resolve(__dirname, "schema.graphql"),
@@ -47,9 +47,7 @@ const typeDefs = gql(
 
 const startApolloServer = async () => {
   try {
-    console.info("Connecting to MySQL...");
-    await sequelize.authenticate();
-    console.info("MySQL connected");
+
 
     const app = express();
     const httpServer = http.createServer(app);

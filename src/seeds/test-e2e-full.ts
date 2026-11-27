@@ -41,7 +41,7 @@ import { v4 as uuidv4 } from "uuid";
 import  { ISessionPort } from "@/subgraphs/auth/domain/ports/session.port";
 
 // ── Config ────────────────────────────────────────────────
-const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/nakano";
+const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/sendai";
 const SECRET = process.env.ACCESS_TOKEN_SECRET || "test-secret";
 
 // ── Test Data ─────────────────────────────────────────────

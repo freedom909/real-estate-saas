@@ -24,8 +24,6 @@ export class ListingModel extends Model<
   declare ownerId: string;
   declare locationId: string;
 
-  declare amenityIds?: string[];
-
   declare numOfBeds: number;
   declare numOfCustomers: number;
   declare numOfBathrooms: number;
@@ -76,11 +74,6 @@ ListingModel.init(
     locationId: {
       type: DataTypes.STRING(50),
       allowNull: false,
-    },
-
-    amenityIds: {
-      type: DataTypes.JSON,
-      allowNull: true,
     },
 
     numOfBeds: {

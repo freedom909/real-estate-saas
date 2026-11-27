@@ -245,10 +245,10 @@ export class CalendarRepository implements ICalendarRepository {
     });
   }
 
-    /**
-   * Reuse the transaction opened by an outer use case.
-   * Otherwise create a transaction for this repository operation.
-   */
+  /**
+ * Reuse the transaction opened by an outer use case.
+ * Otherwise create a transaction for this repository operation.
+ */
   private async withTransaction<T>(
     work: (transaction: Transaction) => Promise<T>
   ): Promise<T> {
@@ -303,7 +303,14 @@ export class CalendarRepository implements ICalendarRepository {
 
       const conflicts = nights.filter((night) => {
         const model = byDate.get(toDateKey(night));
-        return model && model.status !== SlotStatus.AVAILABLE;
+
+        return (
+          model !== undefined &&
+          (
+            model.status !== SlotStatus.AVAILABLE ||
+            model.bookingId != null
+          )
+        );
       });
 
       if (conflicts.length > 0) {
@@ -334,6 +341,7 @@ export class CalendarRepository implements ICalendarRepository {
             where: {
               id: model.id,
               status: SlotStatus.AVAILABLE,
+              bookingId: null,
             },
             transaction,
           }
@@ -373,24 +381,24 @@ export class CalendarRepository implements ICalendarRepository {
       throw new Error("bookingId is required");
     }
 
-    const transaction = getSequelizeTransaction();
-
-    const [affected] = await CalendarSlotModel.update(
-      {
-        status: SlotStatus.AVAILABLE,
-        bookingId: null,
-        updatedAt: new Date(),
-      },
-      {
-        where: {
-          bookingId,
-          status: SlotStatus.RESERVED,
+    return this.withTransaction(async (transaction) => {
+      const [affected] = await CalendarSlotModel.update(
+        {
+          status: SlotStatus.AVAILABLE,
+          bookingId: null,
+          updatedAt: new Date(),
         },
-        ...(transaction ? { transaction } : {}),
-      }
-    );
+        {
+          where: {
+            bookingId,
+            status: SlotStatus.RESERVED,
+          },
+          transaction,
+        }
+      );
 
-    return affected;
+      return affected;
+    });
   }
 
   async blockRange(
@@ -399,19 +407,13 @@ export class CalendarRepository implements ICalendarRepository {
     checkIn: Date,
     checkOut: Date
   ): Promise<number> {
-    const sequelize = CalendarSlotModel.sequelize;
-
-    if (!sequelize) {
-      throw new Error("Calendar database is not configured");
-    }
-
     if (!listingId?.trim() || !userId?.trim()) {
       throw new Error("listingId and userId are required");
     }
 
     const nights = buildNights(checkIn, checkOut);
 
-    return sequelize.transaction(async (transaction) => {
+    return this.withTransaction(async (transaction) => {
       // Read and lock existing rows in the target date range.
       const existing = await CalendarSlotModel.findAll({
         where: {
@@ -433,7 +435,14 @@ export class CalendarRepository implements ICalendarRepository {
       // Validate the entire range before changing any row.
       const conflicts = nights.filter((night) => {
         const model = byDate.get(toDateKey(night));
-        return model && model.status !== SlotStatus.AVAILABLE;
+
+        return (
+          model !== undefined &&
+          (
+            model.status !== SlotStatus.AVAILABLE ||
+            model.bookingId != null
+          )
+        );
       });
 
       if (conflicts.length > 0) {
@@ -464,6 +473,7 @@ export class CalendarRepository implements ICalendarRepository {
             where: {
               id: model.id,
               status: SlotStatus.AVAILABLE,
+              bookingId: null,
             },
             transaction,
           }
@@ -578,13 +588,7 @@ export class CalendarRepository implements ICalendarRepository {
    * transitions. Those operations must use their atomic repository methods.
    */
   async saveAll(slots: CalendarSlot[]): Promise<void> {
-    const sequelize = CalendarSlotModel.sequelize;
-
-    if (!sequelize) {
-      throw new Error("Calendar database is not configured");
-    }
-
-    await sequelize.transaction(async (transaction) => {
+    await this.withTransaction(async (transaction) => {
       const data = slots.map((slot) => {
         const json = slot.toJSON();
 
@@ -603,14 +607,14 @@ export class CalendarRepository implements ICalendarRepository {
       const existing =
         data.length > 0
           ? await CalendarSlotModel.findAll({
-              where: {
-                id: {
-                  [Op.in]: data.map((row) => row.id),
-                },
+            where: {
+              id: {
+                [Op.in]: data.map((row) => row.id),
               },
-              attributes: ["id"],
-              transaction,
-            })
+            },
+            attributes: ["id"],
+            transaction,
+          })
           : [];
 
       const existingIds = new Set(existing.map((model) => model.id));
@@ -643,21 +647,30 @@ export class CalendarRepository implements ICalendarRepository {
     slotId: string,
     bookingId: string
   ): Promise<boolean> {
-    const [affectedCount] = await CalendarSlotModel.update(
-      {
-        status: SlotStatus.RESERVED,
-        bookingId,
-        updatedAt: new Date(),
-      },
-      {
-        where: {
-          id: slotId,
-          status: SlotStatus.AVAILABLE,
-        },
-      }
-    );
+    if (!slotId?.trim() || !bookingId?.trim()) {
+      throw new Error("slotId and bookingId are required");
+    }
 
-    return affectedCount > 0;
+    return this.withTransaction(async (transaction) => {
+      const [affectedCount] = await CalendarSlotModel.update(
+        {
+          status: SlotStatus.RESERVED,
+          bookingId,
+          blockedBy: null,
+          updatedAt: new Date(),
+        },
+        {
+          where: {
+            id: slotId,
+            status: SlotStatus.AVAILABLE,
+            bookingId: null,
+          },
+          transaction,
+        }
+      );
+
+      return affectedCount === 1;
+    });
   }
 
   async deleteByListing(listingId: string): Promise<void> {

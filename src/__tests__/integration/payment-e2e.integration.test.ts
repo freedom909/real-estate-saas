@@ -59,12 +59,29 @@ class InMemoryPaymentRepository {
     return this.payments.get(id) || null;
   }
 
-  async findByBookingId(bookingId: string): Promise<Payment | null> {
-    for (const payment of this.payments.values()) {
-      if (payment.bookingId === bookingId) return payment;
-    }
-    return null;
-  }
+  // async findByBookingId(bookingId: string): Promise<Payment | null> {
+  //   for (const payment of this.payments.values()) {
+  //     if (payment.bookingId === bookingId) return payment;
+  //   }
+  //   return null;
+  // }
+
+
+async findByBookingId(bookingId: string): Promise<Payment | null> {
+  const payments = await this.findAllByBookingId(bookingId);
+  return payments[0] ?? null;
+}
+
+
+async findAllByBookingId(bookingId: string): Promise<Payment[]> {
+  return Array.from(this.payments.values())
+    .filter((p) => p.bookingId === bookingId)
+    .sort(
+      (a, b) =>
+        b.createdAt.getTime() - a.createdAt.getTime()
+    );
+}
+
 
   async findByCustomerId(customerId: string): Promise<Payment[]> {
     return Array.from(this.payments.values()).filter(
@@ -85,6 +102,7 @@ class InMemoryPaymentRepository {
   }
 }
 
+
 class InMemoryBookingRepository {
   private bookings = new Map<string, any>();
 
@@ -92,14 +110,19 @@ class InMemoryBookingRepository {
     // Seed with test bookings
     this.bookings.set("booking-001", {
       id: "booking-001",
+      customerId: "customer-001",
+      tenantId: "tenant-001",
       dateRange: {
         checkInDate: new Date("2024-07-01"),
         checkOutDate: new Date("2024-07-04"),
       },
       price: 15000,
     });
+
     this.bookings.set("booking-002", {
       id: "booking-002",
+      customerId: "customer-001",
+      tenantId: "tenant-001",
       dateRange: {
         checkInDate: new Date("2024-08-10"),
         checkOutDate: new Date("2024-08-12"),
@@ -111,8 +134,23 @@ class InMemoryBookingRepository {
   async findById(id: string) {
     return this.bookings.get(id) || null;
   }
+
+  async findByIdForUpdate(id: string, tenantId: string) {
+    const booking = this.bookings.get(id);
+
+    if (!booking || booking.tenantId !== tenantId) {
+      return null;
+    }
+
+    return booking;
+  }
 }
 
+const mockTransactionManager = {
+  run: async <T>(work: () => Promise<T>): Promise<T> => {
+    return work();
+  },
+};
 // ── Test Suite ─────────────────────────────────────────────────────────────
 describe("Payment E2E Flow", () => {
   let paymentRepo: InMemoryPaymentRepository;
@@ -136,8 +174,11 @@ describe("Payment E2E Flow", () => {
       // Step 1: Create Payment
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
+
+
 
       const createdPayment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -188,7 +229,8 @@ describe("Payment E2E Flow", () => {
       // Create
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const payment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -217,7 +259,8 @@ describe("Payment E2E Flow", () => {
       // Create
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const payment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -249,7 +292,8 @@ describe("Payment E2E Flow", () => {
       // Create
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const payment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -283,7 +327,8 @@ describe("Payment E2E Flow", () => {
       // Create
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const payment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -324,7 +369,8 @@ describe("Payment E2E Flow", () => {
     it("should reject creating payment for non-existent booking", async () => {
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       await expect(
@@ -337,10 +383,11 @@ describe("Payment E2E Flow", () => {
       ).rejects.toThrow("Booking not found");
     });
 
-    it("should reject creating duplicate payment for same booking", async () => {
+    it("should reject creating duplicate payment while an existing payment is pending", async () => {
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       // Create first payment
@@ -359,7 +406,7 @@ describe("Payment E2E Flow", () => {
           tenantId: "tenant-001",
           amount: 15000,
         })
-      ).rejects.toThrow("Payment already exists");
+      ).rejects.toThrow("A payment attempt is already in progress");
     });
 
     it("should reject processing non-existent payment", async () => {
@@ -376,7 +423,8 @@ describe("Payment E2E Flow", () => {
     it("should reject invalid status transitions", async () => {
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const payment = await createUseCase.execute({
         bookingId: "booking-001",
@@ -402,7 +450,8 @@ describe("Payment E2E Flow", () => {
       // Create a payment
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
       const created = await createUseCase.execute({
         bookingId: "booking-001",
@@ -436,7 +485,8 @@ describe("Payment E2E Flow", () => {
     it("should handle multiple independent payments", async () => {
       const createUseCase = new CreatePaymentUseCase(
         paymentRepo as any,
-        bookingRepo as any
+        bookingRepo as any,
+        mockTransactionManager as any,
       );
 
       // Create payment for booking-001
@@ -450,8 +500,8 @@ describe("Payment E2E Flow", () => {
       // Create payment for booking-002
       const payment2 = await createUseCase.execute({
         bookingId: "booking-002",
-        customerId: "customer-002",
-        tenantId: "tenant-002",
+        customerId: "customer-001",
+        tenantId: "tenant-001",
         amount: 8000,
       });
 

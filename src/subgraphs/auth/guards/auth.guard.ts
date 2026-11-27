@@ -1,56 +1,104 @@
+
 import "reflect-metadata";
+
 import { Request, Response, NextFunction } from "express";
 import { injectable, inject } from "tsyringe";
-
 
 import { UnauthorizedError } from "../../../infrastructure/utils/errors";
 import Blacklist from "../../../security/blacklist/blacklist";
 
 import { TOKENS_AUTH } from "@/modules/tokens/auth.tokens";
 import { TOKENS_SECURITY } from "@/modules/tokens/security.tokens";
+
 import SessionRepository from "../infrastructure/repos/session.repo";
 import { JwtService } from "../infrastructure/services/jwt.service";
-/**
- * AuthGuard handles token verification and session validation.
- */
+
 @injectable()
 export class AuthGuard {
   constructor(
     @inject(TOKENS_AUTH.services.jwtService)
     private jwtService: JwtService,
+
     @inject(TOKENS_AUTH.repos.sessionRepo)
     private sessionRepo: SessionRepository,
+
     @inject(TOKENS_SECURITY.services.blacklist)
     private blacklist: Blacklist
-  ) { }
+  ) {}
 
   /**
-   * Validate access token and session
+   * Validate access token and its active session.
    */
-  public async validate(req: Request): Promise<{ userId: string; sessionId: string }> {
-    console.log("Authorization:", req.headers.authorization);
-    // 1️⃣ Extract token from header
+  public async validate(
+    req: Request
+  ): Promise<{ userId: string; sessionId: string }> {
+
+    // 1. Extract Bearer token.
     const authHeader = req.headers.authorization;
+
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       throw new UnauthorizedError("No authorization header");
     }
-    const token = authHeader.replace("Bearer ", "");
 
-    // 2️⃣ Verify access token
-    // TokenServiceをDIコンテナから解決
-    const payload = await this.jwtService.verify(token);
+    const token = authHeader.slice(7).trim();
+
+    if (!token) {
+      throw new UnauthorizedError("Invalid authorization token");
+    }
+
+    // 2. Verify JWT signature and expiration.
+    let payload;
+
+    try {
+      payload = this.jwtService.verify(token);
+    } catch {
+      throw new UnauthorizedError("Invalid or expired token");
+    }
+
+    // 3. Validate token type.
     if (payload.type !== "access") {
       throw new UnauthorizedError("Invalid token type");
     }
+
+    // 4. Validate required identity fields.
+    if (!payload.sub) {
+      throw new UnauthorizedError("Missing user ID");
+    }
+
     if (!payload.sessionId) {
       throw new UnauthorizedError("Missing session ID");
     }
-    if (payload.jti && await this.blacklist.isBlacklisted(payload.jti)) {
-      throw new UnauthorizedError("Token blacklisted");
+
+    // 5. Check token blacklist.
+    if (payload.jti) {
+      const blacklisted = await this.blacklist.isBlacklisted(payload.jti);
+
+      if (blacklisted) {
+        throw new UnauthorizedError("Token blacklisted");
+      }
     }
-    // 3️⃣ Fetch session
-    const session = await this.sessionRepo.findById(payload.sessionId);
-    if (!session || session.revokedAt) {
+
+    // 6. Find the active business session.
+    // This uses Session.id, NOT MongoDB _id.
+    const session = await this.sessionRepo.findActiveBySessionId(
+      payload.sessionId,
+      payload.sub
+    );
+
+    if (!session) {
+      throw new UnauthorizedError("Session invalid or revoked");
+    }
+
+    // 7. Additional consistency checks.
+    if (
+      session.userId !== payload.sub ||
+      session.id !== payload.sessionId ||
+      session.revoked === true ||
+      session.revokedAt ||
+      session.status !== "ACTIVE" ||
+      !session.expiresAt ||
+      new Date(session.expiresAt).getTime() <= Date.now()
+    ) {
       throw new UnauthorizedError("Session invalid or revoked");
     }
 
@@ -61,34 +109,34 @@ export class AuthGuard {
   }
 
   /**
-   * Express middleware wrapper
+   * Express middleware.
+   * Always uses the same validation logic as validate().
    */
   public middleware() {
-    return async (req: Request, res: Response, next: NextFunction) => {
+    return async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ) => {
       try {
+        const user = await this.validate(req);
 
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader?.startsWith("Bearer ")) {
-          throw new UnauthorizedError("Missing Authorization header");
-        }
-
-        const token = authHeader.replace("Bearer ", "");
-        const payload = await this.jwtService.verify(token);
         req.user = {
-          userId: payload.sub,
-          sessionId: payload.sessionId,
-          type: payload.type,
+          userId: user.userId,
+          sessionId: user.sessionId,
+          type: "access",
         };
 
         next();
       } catch (err) {
         if (err instanceof UnauthorizedError) {
-          res.status(401).json({ error: err.message });
-          console.error(err.message);
-        } else {
-          next(err);
+          res.status(401).json({
+            error: err.message,
+          });
+          return;
         }
+
+        next(err);
       }
     };
   }

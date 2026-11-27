@@ -5,9 +5,7 @@ import AmenityMapper from '../mappers/amenity.mapper';
 import { IAmenityRepository } from '../../domain/entities/IAmenityRepo';
 import { Amenity } from "../../domain/entities/amenity";
 import AmenityModel from '../models/amenityModel';
-import { AmenityCategory } from '../../domain/value-objects/amenityCategory';
-  // 🔥 关键：Model → Domain 转换
-import { isValidAmenityCategory } from "../../domain/value-objects/amenityCategory";
+
 
 export class AmenityRepository implements IAmenityRepository {
 
@@ -36,23 +34,4 @@ export class AmenityRepository implements IAmenityRepository {
     return amenity;
   }
 
-
-
-static toDomain(raw: AmenityModel): Amenity {
-  if (!isValidAmenityCategory(raw.category)) { // プロパティ 'category' は型 'AmenityModel' に存在しません。
-    console.warn("Invalid category from DB:", raw.category);
-
-    return new Amenity({
-      id: raw.id,
-      name: raw.name,
-      category: AmenityCategory.UNKNOWN, // fallback
-    });
-  }
-
-  return new Amenity({
-    id: raw.id,
-    name: raw.name,
-    category: raw.category,
-  });
-}
 }

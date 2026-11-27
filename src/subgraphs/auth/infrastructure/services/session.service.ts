@@ -95,7 +95,7 @@ export class SessionService implements ISessionPort {
       return tokens;
     } catch (originalError) {
       const cleanupResults = await Promise.allSettled([
-        this.sessionRepo.revokeById(sessionId),
+        this.sessionRepo.revokeById(input.userId, sessionId),
 
         this.refreshTokenRepo.cleanupSessionRefreshToken({
           userId: input.userId,
@@ -234,13 +234,31 @@ export class SessionService implements ISessionPort {
   }
 
   /**
-   * Revoke a session by its business session ID.
+   * Revoke a session by its business session ID and user ID.
    */
-  async revokeSession(sessionId: string): Promise<void> {
-    const result = await this.sessionRepo.revokeById(sessionId);
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    if (!userId || !sessionId) {
+      throw new Error("userId and sessionId are required");
+    }
+    const result = await this.sessionRepo.revokeById(userId, sessionId);
 
     if (result.matchedCount === 0) {
-      throw new Error("Session not found or already revoked");
+      const existing = await this.sessionRepo.findBySessionIdAndUserId(sessionId, userId);
+      if (!existing) {
+        throw new Error("Session not found");
+      }
+      const alreadyRevoked =
+        existing.revoked === true ||
+        existing.status === "REVOKED";
+      if (!alreadyRevoked) {
+        throw new Error("Session could not be revoked");
+      }
     }
+    // Any Redis failure must propagate to the caller.
+    await this.refreshTokenRepo.revokeSession(
+      userId,
+      sessionId
+    );
+  
   }
 }

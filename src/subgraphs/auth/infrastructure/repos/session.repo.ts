@@ -1,4 +1,4 @@
-// src/subgraphs/auth/repos/session.repo.ts
+// src/subgraphs/auth/infrastructure/repos/session.repo.ts
 import { DefaultSchemaOptions, Document, Model, Types } from "mongoose";
 
 import crypto from "crypto";
@@ -22,7 +22,7 @@ export interface CreateSessionInput {
 }
 
 @injectable()
-export default class SessionRepository {
+export default class SessionRepository  {
   save(session: Document<unknown, {}, Document<unknown, {}, Session, {}, DefaultSchemaOptions> & Session & { _id: Types.ObjectId; } & { __v: number; }, {}, DefaultSchemaOptions> & Document<unknown, {}, Session, {}, DefaultSchemaOptions> & Session & { _id: Types.ObjectId; } & { __v: number; } & Required<{ _id: Types.ObjectId; }>) {
     throw new Error("Method not implemented.");
   }
@@ -81,6 +81,16 @@ export default class SessionRepository {
 
     return await session.save();
   }
+
+  async findBySessionIdAndUserId(
+  sessionId: string,
+  userId: string
+) {
+  return this.model.findOne({
+    id: sessionId,
+    userId,
+  }).exec();
+}
 
   async findActiveBySessionId(sessionId: string, userId: string) {
     return this.model.findOne({
@@ -172,9 +182,9 @@ export default class SessionRepository {
     });
   }
 
-  async revokeById(sessionId: string) {
+  async revokeById(userId: string, sessionId: string) {
     return this.model.updateOne(
-      { id: sessionId, revoked: false, status: "ACTIVE" },
+      { id: sessionId, userId, revoked: false, status: "ACTIVE" },
       {
         $set: {
           revoked: true,
@@ -211,7 +221,6 @@ export default class SessionRepository {
       lastSeenAt: { $gte: since },
     });
   }
-
 
 
   async findBySessionId(sessionId: string) {

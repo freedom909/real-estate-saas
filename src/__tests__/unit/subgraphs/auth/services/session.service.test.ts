@@ -15,7 +15,10 @@ jest.mock("uuid", () => ({
 
 describe("SessionService", () => {
   let service: SessionService;
-  let mockRefreshTokenRepo: { save: jest.Mock<(...args: any[]) => Promise<any>> };
+  let mockRefreshTokenRepo: {
+    save: jest.Mock<(...args: any[]) => Promise<any>>;
+    revokeSession: jest.Mock<(...args: any[]) => Promise<any>>;
+  };
   const FIXED_DATE = new Date("2024-01-01T00:00:00.000Z");
 
   beforeEach(() => {
@@ -26,15 +29,17 @@ describe("SessionService", () => {
 
     mockRefreshTokenRepo = {
       save: jest.fn<(...args: any[]) => Promise<any>>().mockResolvedValue(undefined),
+      revokeSession: jest.fn<(...args: any[]) => Promise<any>>()
+        .mockResolvedValue(undefined),
     };
 
     service = new SessionService({
-  create: jest.fn<(...args: any[]) => Promise<any>>()
-    .mockResolvedValue(undefined),
+      create: jest.fn<(...args: any[]) => Promise<any>>()
+        .mockResolvedValue(undefined),
 
-  revokeById: jest.fn<(...args: any[]) => Promise<any>>()
-    .mockResolvedValue({ matchedCount: 1 }),
-} as any, mockRefreshTokenRepo as any);
+      revokeById: jest.fn<(...args: any[]) => Promise<any>>()
+        .mockResolvedValue({ matchedCount: 1 }),
+    } as any, mockRefreshTokenRepo as any);
   });
 
   afterEach(() => {
@@ -128,7 +133,12 @@ describe("SessionService", () => {
 
   describe("revokeSession", () => {
     it("should revoke a session without error", async () => {
-      await expect(service.revokeSession("sess-123")).resolves.toBeUndefined();
+      await expect(
+        service.revokeSession("user-123", "sess-123")
+      ).resolves.toBeUndefined();
+
+      expect(mockRefreshTokenRepo.revokeSession)
+        .toHaveBeenCalledWith("user-123", "sess-123");
     });
   });
 });

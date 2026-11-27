@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
@@ -46,7 +46,7 @@ const DEFAULT_SETTINGS: Record<string, SettingItem[]> = {
   ],
   integrations: [
     { key: "google_maps_key", value: "", category: "integrations", description: "Google Maps API key" },
-    { key: "stripe_key", value: "", category: "integrations", description: "Stripe publishable key" },
+
   ],
 };
 

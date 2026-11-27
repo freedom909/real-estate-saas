@@ -42,7 +42,7 @@ src/repos/user.ts (database access, 80 lines)
 ## Dependencies
 - PostgreSQL (primary data store)
 - Redis (session cache, rate limiting)
-- Stripe (payment processing)
+- PayPay (payment processing)
 ```
 
 ## Step 3: Diff Detection

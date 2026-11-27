@@ -1,4 +1,4 @@
-// Account Subgraph Resolvers
+// FILE: src/subgraphs/account/account.resolver.ts
 import { container } from "tsyringe";
 import { TOKENS_ACCOUNT } from "@/modules/tokens/account.token";
 
@@ -21,7 +21,7 @@ import { GetMyDashboardUseCase } from "@/core/account/application/usecase/get-my
 import { BookingACL } from "@/core/account/infra/booking.acl";
 import { ListingACL } from "@/core/account/infra/listing.acl";
 import { ReviewACL } from "@/core/account/infra/review.acl";
-import { TenantACL } from "@/core/account/infra/tenant.acl";
+
 
 export const resolvers = {
   // =====================

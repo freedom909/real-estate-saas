@@ -75,7 +75,7 @@ export class BookingVoiceMapper {
       parts.push(`予約番号：${dto.reservationNumber}`);
     }
 
-    const action = dto.action ?? "確認";
+    const action = dto.action ?? "受け付け";
     return `ご予約を${action}しました。${parts.join("、")}。`;
   }
 

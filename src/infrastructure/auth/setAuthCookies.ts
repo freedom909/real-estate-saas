@@ -1,7 +1,6 @@
-// src/gateway/cookies/setAuthCookies.ts
+// src/infrastructure/auth/setAuthCookies.ts
 
 import { Response } from "express";
-
 
 interface AuthTokens {
   accessToken: string;
@@ -10,24 +9,29 @@ interface AuthTokens {
 
 export function setAuthCookies(
   res: Response,
-  { accessToken, refreshToken }: AuthTokens
+  { accessToken, refreshToken }: AuthTokens,
 ): void {
   if (!accessToken) {
     throw new Error("setAuthCookies: accessToken missing");
   }
 
-  res.cookie(
-    "accessToken",
-    accessToken,
-   
-  );
+  const isProduction = process.env.NODE_ENV === "production";
+
+  const cookieOptions = {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: "lax" as const,
+    path: "/",
+  };
+
+  res.cookie("accessToken", accessToken, {
+    ...cookieOptions,
+    maxAge: 1000 * 60 * 60,
+  });
 
   if (refreshToken) {
     res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",   // ⭐ 本地 & 同站点最稳
-      secure: false,    // ⭐ localhost 必须 false
-      path: "/",        // ⭐ GraphQL /graphql 能收到
+      ...cookieOptions,
       maxAge: 1000 * 60 * 60 * 24 * 30,
     });
   }

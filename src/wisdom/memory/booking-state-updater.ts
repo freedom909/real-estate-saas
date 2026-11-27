@@ -95,11 +95,10 @@ export class BookingStateUpdater {
     ) {
 
       session.searchResults =
-        artifact.content.listings ?? [];
+        artifact.content.listings ?? [];//not consistant
 
       session.recentEntities =
         session.searchResults;
-
     }
 
     // ─────────────────────────────

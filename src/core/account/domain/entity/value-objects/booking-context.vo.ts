@@ -1,3 +1,4 @@
+// FILE: src/core/account/domain/entity/value-objects/booking-context.vo.ts
 // BookingContext — the data needed to evaluate business rules against a booking
 export interface BookingContext {
   bookingId: string;

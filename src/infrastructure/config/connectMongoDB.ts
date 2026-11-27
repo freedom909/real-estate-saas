@@ -6,7 +6,7 @@ import dns from 'dns';
 
 async function connectMongoDB(mongoUri?: string) {
     try {
-        const MONGO_URI = mongoUri || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/nakano';
+        const MONGO_URI = mongoUri || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/sendai';
 
         // MongoDB Atlas SRV requires working DNS resolution. Force public DNS
         // resolvers ONLY for mongodb+srv:// URIs — hardcoding 8.8.8.8 breaks

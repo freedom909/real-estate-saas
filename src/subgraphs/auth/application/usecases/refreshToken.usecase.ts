@@ -1,4 +1,4 @@
-// src/subgraphs/auth/application/usecases/refreshToken.usecase.ts
+﻿// src/subgraphs/auth/application/usecases/refreshToken.usecase.ts
 
 
 import { TOKENS_AUTH } from "@/modules/tokens/auth.tokens";
@@ -89,7 +89,7 @@ export class RefreshTokenUseCase {
       throw new Error("Session revoked or token already rotated");
     }
 
-    // 4–6. After CAS succeeds, every subsequent failure
+    // 4â€“6. After CAS succeeds, every subsequent failure
     // must fail closed by revoking the session.
     try {
       // 4. Atomically consume the old Redis token.
@@ -130,7 +130,10 @@ export class RefreshTokenUseCase {
       // Mongo CAS has already succeeded.
       // Revoke the session to prevent inconsistent token state.
       try {
-        await this.sessionService.revokeSession(payload.sessionId);
+        await this.sessionService.revokeSession(
+          payload.sub,
+          payload.sessionId
+        );
       } catch (revokeError) {
         console.error(
           "[RefreshTokenUseCase] Failed to revoke session after rotation failure:",
@@ -142,3 +145,4 @@ export class RefreshTokenUseCase {
     }
   }
 }
+

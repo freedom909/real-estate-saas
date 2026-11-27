@@ -19,7 +19,7 @@ export interface ISessionPort {
     refreshToken: string;
   }>;
 
-  revokeSession(sessionId: string): Promise<void>;
+  revokeSession(userId: string, sessionId: string): Promise<void>;
 
   updateActiveTenant(
     userId: string,

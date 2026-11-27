@@ -1,3 +1,8 @@
+// FILE: src/core/authorization/application/authorizationIdentity.provider.ts
+
+
+import { injectable } from "tsyringe";
+
 import {
   GlobalRole,
   MembershipRole,
@@ -12,6 +17,7 @@ export interface AuthorizationIdentitySource {
   membershipRole?: MembershipRole | null;
 }
 
+@injectable()
 export class AuthorizationIdentityProvider {
   build(
     source: AuthorizationIdentitySource

@@ -1,6 +1,6 @@
 ---
 name: customer-billing-ops
-description: Operate customer billing workflows such as subscriptions, refunds, churn triage, billing-portal recovery, and plan analysis using connected billing tools like Stripe. Use when the user needs to help a customer, inspect subscription state, or manage revenue-impacting billing operations.
+description: Operate customer billing workflows such as subscriptions, refunds, churn triage, billing-portal recovery, and plan analysis using connected billing tools like Paypay. Use when the user needs to help a customer, inspect subscription state, or manage revenue-impacting billing operations.
 origin: ECC
 ---
 
@@ -20,7 +20,7 @@ The goal is to help the operator answer: who is this customer, what happened, wh
 
 ## Preferred Tool Surface
 
-- Use connected billing tools such as Stripe first
+- Use connected billing tools such as PayPay first
 - Use email, GitHub, or issue trackers only as supporting evidence
 - Prefer hosted billing/customer portals over custom account-management code when the platform already provides the needed controls
 
@@ -43,7 +43,7 @@ The goal is to help the operator answer: who is this customer, what happened, wh
 Start from the strongest identifier available:
 
 - customer email
-- Stripe customer ID
+- PayPay customer ID
 - subscription ID
 - invoice ID
 - GitHub username or support email if it is known to map back to billing

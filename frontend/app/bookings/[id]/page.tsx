@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useQuery, useMutation } from "@apollo/client/react";
 import Navbar from "@/app/components/navbar";
@@ -7,7 +7,6 @@ import { CANCEL_BOOKING } from "@/app/graphql/booking/mutations/cancelBooking";
 import { CONFIRM_BOOKING } from "@/app/graphql/booking/mutations/confirmBooking";
 import { CHECK_IN_BOOKING } from "@/app/graphql/booking/mutations/checkInBooking";
 import { COMPLETE_BOOKING } from "@/app/graphql/booking/mutations/completeBooking";
-import { PROCESS_PAYMENT } from "@/app/graphql/payment/mutations/processPayment";
 import PaymentStatusBadge from "@/app/payments/paymentStatus.badge";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -126,19 +125,7 @@ console.log(
       setCompleting(false);
     },
   });
-
-  const [processPayment] = useMutation<any>(PROCESS_PAYMENT, {
-    
-    onCompleted: () => {
-      refetch();
-      setProcessingPayment(false);
-    },
-    onError: () => {
-      setProcessingPayment(false);
-    },
-  });
-
-  const payment = booking?.payment ?? null;
+const payment = booking?.payment ?? null;
 
   const handleCancel = async () => {
     if (!booking || cancelling) return;
@@ -167,15 +154,13 @@ console.log(
   };
 
   const handleProcessPayment = async () => {
-    if (!payment?.id || processingPayment) return;
+    if (!booking?.id || processingPayment) return;
+
     setProcessingPayment(true);
-    try {
-      await processPayment({ variables: { paymentId: payment.id } });
-    } catch (err) {
-      console.error("Process Payment error:", err);
-    } finally {
-      setProcessingPayment(false);
-    }
+
+    window.location.assign(
+      `/payments/pay?bookingId=${encodeURIComponent(booking.id)}`
+    );
   };
 
   if (loading) {

@@ -13,7 +13,7 @@ export class PaymentACL {
     return {
       transactionId: raw.id,
       userId: raw.customerId,
-      amount: raw.amount_cents / 100,
+      amount: raw.amount,
 
       paymentMethod: raw.method_type as PaymentProvider,
       ipAddress: raw.network_data.ip,

@@ -1,4 +1,4 @@
-// src/wisdom/conversation/reference/conversation-reference.resolver.ts
+// src/wisdom/conversation/conversationReferences.resolver.ts
 
 import { inject, injectable } from "tsyringe";
 

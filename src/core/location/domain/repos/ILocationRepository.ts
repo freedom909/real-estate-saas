@@ -1,4 +1,4 @@
-// src/subgraphs/location/domain/repos/ILocationRepository.ts
+// src/core/location/domain/repos/ILocationRepository.ts
 
 import { Location } from "../entities/location";
 

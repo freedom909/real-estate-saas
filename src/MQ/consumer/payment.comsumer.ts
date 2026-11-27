@@ -43,7 +43,7 @@ const ROUTING_KEYS = [
 let connection: amqp.Connection;
 let channel: amqp.Channel;
 
-const QUEUE = "booking_queue";
+const QUEUE = "payment_queue";
 
 export const initializeConsumer = async () => {
   try {
@@ -81,8 +81,8 @@ switch (eventType) {
 
 case "BOOKING_CREATED":
 case "BookingCreated":
-
-await handleBookingCreated(rawEvent as BookingCreatedEvent);
+case "CREATED":
+await handleBookingCreated(rawEvent);
 
 break;
 

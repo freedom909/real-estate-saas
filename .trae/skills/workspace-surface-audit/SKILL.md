@@ -59,7 +59,7 @@ Produce a compact inventory:
 
 If a surface exists only as a primitive, call that out. Example:
 
-- "Stripe is available via connected app, but ECC lacks a billing-operator skill"
+- "PayPay is available via connected app, but ECC lacks a billing-operator skill"
 - "Google Drive is connected, but there is no ECC-native Google Workspace operator workflow"
 
 ### Phase 2: Benchmark Against Official and Installed Surfaces

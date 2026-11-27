@@ -44,7 +44,7 @@ console.log("OAuth container loaded")
 
 // ⭐ Mongo
 await mongoose.connect(
-  process.env.MONGO_URI || "mongodb://localhost:27017/nakano"
+  process.env.MONGO_URI || "mongodb://localhost:27017/sendai"
 )
 
 // ⭐ schema

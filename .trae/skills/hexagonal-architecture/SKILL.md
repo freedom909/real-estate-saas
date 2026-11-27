@@ -111,7 +111,7 @@ src/
           postgres/
             PostgresOrderRepository.ts
           stripe/
-            StripePaymentGateway.ts
+            PaypayPaymentGateway.ts
       composition/
         ordersContainer.ts
 ```
@@ -193,9 +193,9 @@ export class PostgresOrderRepository implements OrderRepositoryPort {
 ### Composition root
 
 ```typescript
-export const buildCreateOrderUseCase = (deps: { db: SqlClient; stripe: StripeClient }) => {
+export const buildCreateOrderUseCase = (deps: { db: SqlClient; stripe: PaypayClient }) => {
   const orderRepository = new PostgresOrderRepository(deps.db);
-  const paymentGateway = new StripePaymentGateway(deps.stripe);
+  const paymentGateway = new PaypayPaymentGateway(deps.stripe);
 
   return new CreateOrderUseCase(orderRepository, paymentGateway);
 };

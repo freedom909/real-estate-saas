@@ -15,6 +15,7 @@ import Link from "next/link";
 const QUICK_ACTIONS = [
   { href: "/account/profile", label: "My Profile", icon: "👤", color: "bg-blue-50 text-blue-600" },
   { href: "/account/bookings", label: "My Bookings", icon: "📅", color: "bg-green-50 text-green-600" },
+  { href: "/owner/listings", label: "My Listings", icon: "🏡", color: "bg-orange-50 text-orange-600" },
   { href: "/account/sessions", label: "Sessions & Security", icon: "🔒", color: "bg-purple-50 text-purple-600" },
   { href: "/assistant", label: "AI Assistant", icon: "🤖", color: "bg-amber-50 text-amber-600" },
   { href: "/listing", label: "Browse Listings", icon: "🏠", color: "bg-cyan-50 text-cyan-600" },
@@ -74,7 +75,7 @@ function AccountDashboardContent() {
       </div>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-8">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-8">
         {QUICK_ACTIONS.map((action) => (
           <Link
             key={action.href}

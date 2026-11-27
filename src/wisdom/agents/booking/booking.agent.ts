@@ -356,17 +356,28 @@ const listingName =
           content: result as unknown as Record<string, unknown>,
         }],
       };
-    } catch (error: any) {
-      console.error("[BookingAgent] Create booking error:", error?.message);
-      return {
-        success: false,
-        domain: semantic.domain as any,
-        primaryAction: { name: AgentAction.CREATE_BOOKING, confidence: semantic.confidence ?? 0 },
-        summary: `予約の作成に失敗しました: ${error?.message || "不明なエラー"}。もう一度お試しください。`,
-        artifacts: [],
-      };
-    }
-  }
+    } catch (error: unknown) {
+  // Technical details are for server-side diagnostics only.
+  console.error("[BookingAgent] Create booking failed:", error);
+
+  const userMessage = this.isVoiceRequest(context)
+    ? "申し訳ありません。現在、予約を完了できませんでした。少し時間をおいて、もう一度お試しください。"
+    : "申し訳ありません。予約を完了できませんでした。時間をおいて、もう一度お試しください。";
+
+  return {
+    success: false,
+    domain: "BOOKING" as any,
+    primaryAction: {
+      name: AgentAction.CREATE_BOOKING,
+      confidence: semantic.confidence ?? 0,
+    },
+    summary: userMessage,
+    artifacts: [],
+    metadata: {
+      error: true,
+    },
+  };
+}}
 
   // ─── CANCEL BOOKING ──────────────────────────────────────────
 

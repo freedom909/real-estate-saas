@@ -64,7 +64,7 @@ console.log("✅ MySQL connected & BookingModel initialized")
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 // ⭐ Mongo
 await mongoose.connect(
-  process.env.MONGO_URI || "mongodb://localhost:27017/nakano"
+  process.env.MONGO_URI || "mongodb://localhost:27017/sendai"
 )
 
 // ⭐ schema

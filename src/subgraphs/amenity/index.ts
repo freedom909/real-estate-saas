@@ -9,31 +9,27 @@ import cookieParser from "cookie-parser"
 import { gql } from "graphql-tag"
 import { readFileSync } from "fs"
 import { resolveSchemaPath } from "@/infrastructure/config/resolveSchemaPath";
-import path from "path"
+
 
 import { ApolloServer } from "@apollo/server"
 import { expressMiddleware } from "@as-integrations/express4"
 import { buildSubgraphSchema } from "@apollo/subgraph"
-
-
 import { container } from "tsyringe"
 import resolvers from "./resolvers"
 
 import  registerSecurityDependencies  from "../../modules/container/security.register";
-
 import registerAmenityDependencies from "@/modules/container/amenity.register"
-
-import { TOKENS_AMENITY } from "@/modules/tokens/amenity.tokens";
-import AmenityModel from "@/core/amenity/infrastructure/models/amenityModel"
+import { sequelize } from "@/infrastructure/config/seq";
 import { registerAuditClientDependencies } from "@/modules/container/audit-client.register"
 import { verifyInternalServiceRequest } from "@/infrastructure/auth/verifyInternalServiceRequest"
-await AmenityModel.sync();
 // ⭐ 注册 DI
 
 registerAuditClientDependencies(container)
 registerSecurityDependencies();
 registerAmenityDependencies()
+await sequelize.authenticate();
 
+console.log("Amenity MySQL connection established");
 
 // ⭐ schema
 const typeDefs = gql(

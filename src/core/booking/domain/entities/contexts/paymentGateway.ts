@@ -1,4 +1,4 @@
-import { injectable } from "tsyringe";
+﻿import { injectable } from "tsyringe";
 
 @injectable()
 export class PaymentGateway {
@@ -11,9 +11,9 @@ export class PaymentGateway {
     return {
       id: transactionId,
       customerId: "user_8821",
-      amount_cents: 15000,
-      currency_code: "USD",
-      method_type: "STRIPE_CC",
+      amount: 15000,
+      currency_code: "JPY",
+      method_type: "PAYPAY",
       network_data: {
         ip: "192.0.2.1",
         ua: "Mozilla/5.0..."

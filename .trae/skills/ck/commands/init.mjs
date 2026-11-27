@@ -53,7 +53,7 @@ if (pkg) {
       express: 'Express', fastify: 'Fastify', hono: 'Hono', nestjs: 'NestJS',
       typescript: 'TypeScript', prisma: 'Prisma', drizzle: 'Drizzle',
       '@neondatabase/serverless': 'Neon', '@upstash/redis': 'Upstash Redis',
-      '@clerk/nextjs': 'Clerk', stripe: 'Stripe', tailwindcss: 'Tailwind CSS',
+      '@clerk/nextjs': 'Clerk', stripe: 'Paypay', tailwindcss: 'Tailwind CSS',
     };
     for (const [dep, label] of Object.entries(stackMap)) {
       if (deps.includes(dep) && !output.stack.includes(label)) {

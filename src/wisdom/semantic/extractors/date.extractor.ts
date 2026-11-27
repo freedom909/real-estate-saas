@@ -207,72 +207,82 @@ export class DateExtractor implements ISemanticEntityExtractor {
   }
 
   // ── Japanese date range ──────────────────────────────────────────────────
+private extractJapaneseDateRange(message: string): SemanticEntity[] {
+  // 支持：
+  // 12月1日から12月10日まで
+  // 12月1日から10日まで
+  // 12月1日〜10日
+  // 12月1日～10日
+  // 12月1日から10日
+  // 12月1日-10日
 
-  private extractJapaneseDateRange(message: string): SemanticEntity[] {
-    // Pattern:
-    // "7月15日から7月18日まで"
-    // "7月15日〜7月18日"
-    // "7月15日~7月18日"
-    // "7月15日から7月18日"
+  const jpRangeMatch = message.match(
+    /(\d{1,2})月(\d{1,2})日?\s*(?:から|〜|～|~|－|-)\s*(?:(\d{1,2})月)?(\d{1,2})日?(?:まで)?/
+  );
 
-    const jpRangeMatch = message.match(
-      /(\d{1,2})月(\d{1,2})日?\s*(?:から|〜|~)\s*(\d{1,2})月(\d{1,2})日?(?:まで)?/
+  if (jpRangeMatch) {
+    const inMonth = Number(jpRangeMatch[1]);
+    const inDay = Number(jpRangeMatch[2]);
+
+    // 退房日期没有写月份时，继承入住日期的月份。
+    const outMonth = jpRangeMatch[3]
+      ? Number(jpRangeMatch[3])
+      : inMonth;
+
+    const outDay = Number(jpRangeMatch[4]);
+
+    const range = this.resolveDateRange(
+      inMonth,
+      inDay,
+      outMonth,
+      outDay,
     );
 
-    if (jpRangeMatch) {
-      const range = this.resolveDateRange(
-        Number(jpRangeMatch[1]),
-        Number(jpRangeMatch[2]),
-        Number(jpRangeMatch[3]),
-        Number(jpRangeMatch[4]),
-      );
-
-      if (!range) {
-        return [];
-      }
-
-      return [
-        {
-          type: EntityType.CHECK_IN_DATE,
-          value: range.checkIn,
-          confidence: 0.95,
-        },
-        {
-          type: EntityType.CHECK_OUT_DATE,
-          value: range.checkOut,
-          confidence: 0.95,
-        },
-      ];
+    if (!range) {
+      return [];
     }
 
-    // Pattern:
-    // "7月15日" (single date → check-in only)
-
-    const jpSingleMatch = message.match(
-      /(\d{1,2})月(\d{1,2})日/
-    );
-
-    if (jpSingleMatch) {
-      const singleDate = this.resolveMonthDay(
-        Number(jpSingleMatch[1]),
-        Number(jpSingleMatch[2]),
-      );
-
-      if (!singleDate) {
-        return [];
-      }
-
-      return [
-        {
-          type: EntityType.CHECK_IN_DATE,
-          value: singleDate,
-          confidence: 0.85,
-        },
-      ];
-    }
-
-    return [];
+    return [
+      {
+        type: EntityType.CHECK_IN_DATE,
+        value: range.checkIn,
+        confidence: 0.95,
+      },
+      {
+        type: EntityType.CHECK_OUT_DATE,
+        value: range.checkOut,
+        confidence: 0.95,
+      },
+    ];
   }
+
+  // 单独日期：例如「12月1日」
+  // 只提取入住日期，不擅自推断退房日期。
+  const jpSingleMatch = message.match(
+    /(\d{1,2})月(\d{1,2})日/
+  );
+
+  if (jpSingleMatch) {
+    const singleDate = this.resolveMonthDay(
+      Number(jpSingleMatch[1]),
+      Number(jpSingleMatch[2]),
+    );
+
+    if (!singleDate) {
+      return [];
+    }
+
+    return [
+      {
+        type: EntityType.CHECK_IN_DATE,
+        value: singleDate,
+        confidence: 0.85,
+      },
+    ];
+  }
+
+  return [];
+}
 
 
   // ── English relative dates ───────────────────────────────────────────────

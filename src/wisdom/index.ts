@@ -25,7 +25,7 @@ import { cacheContainer } from "@/modules/container/cache.register"
 import registerListingDependencies from "@/modules/container/listing.register"
 import { registerPicture } from "@/modules/container/picture.register"
 import { BookingRegister } from "@/modules/container/booking.register"
-import getUserFromToken from "@/infrastructure/auth/getUserFromToken"
+import getUserFromContext from "@/infrastructure/auth/getUserFromContext"
 import { sequelize, connectMySQL } from "@/infrastructure/config/seq"
 import { initBookingModel } from "@/core/booking/infrastructure/models/booking.model"
 import { initPictureModel } from "@/core/listing/infrastructure/models/picture.model"
@@ -63,7 +63,7 @@ console.log("✅ MySQL connected & BookingModel initialized")
 
 // ⭐ Mongo
 await mongoose.connect(
-  process.env.MONGO_URI || "mongodb://localhost:27017/nakano"
+  process.env.MONGO_URI || "mongodb://localhost:27017/sendai"
 )
 
 // ⭐ schema
@@ -95,36 +95,38 @@ app.use(
   verifyInternalServiceRequest,
   express.json(),
   cookieParser(),
- expressMiddleware(server, {
+expressMiddleware(server, {
   context: async ({ req, res }) => {
-
     try {
+      const parsedUser = await getUserFromContext(req);
 
-      const user =
-        await getUserFromToken(req);
+      // Normalize the role field for AIRequestFactory.
+      const user = parsedUser
+        ? {
+            ...parsedUser,
+            globalRole: parsedUser.role,
+          }
+        : null;
 
       return {
         req,
         res,
         container,
-        user: user ?? null
+        user,
+        tenant: user?.tenantId ?? null,
       };
-
     } catch (err) {
-
-      console.error(
-        "CONTEXT ERROR",
-        err
-      );
+      console.error("WISDOM CONTEXT ERROR", err);
 
       return {
         req,
         res,
         container,
-        user: null
+        user: null,
+        tenant: null,
       };
     }
-  }
+  },
 })
 )
 

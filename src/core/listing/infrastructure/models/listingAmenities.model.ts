@@ -1,4 +1,4 @@
-// FILE: src/subgraphs/listing/infrastructure/models/ListingAmenity.model.ts
+// FILE: src/core/listing/infrastructure/models/listingAmenities.model.ts
 
 import { Model, DataTypes } from 'sequelize';
 import { sequelize } from "@/infrastructure/config/seq";

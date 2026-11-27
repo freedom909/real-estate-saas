@@ -44,8 +44,8 @@ const typeDefs = gql(
 
 const startApolloServer = async () => {
   try {
-    const primaryUri = process.env.MONGO_URI || "mongodb://localhost:27017/nakano";
-    const fallbackUri = "mongodb://localhost:27017/nakano";
+    const primaryUri = process.env.MONGO_URI || "mongodb://localhost:27017/sendai";
+    const fallbackUri = "mongodb://localhost:27017/sendai";
     console.info("Connecting to MongoDB...");
     console.info("MONGO_URI (primary) =", primaryUri);
     try {
