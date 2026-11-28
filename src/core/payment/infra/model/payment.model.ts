@@ -137,7 +137,7 @@ PaymentModel.init(
         },
 
         amount: {
-            type: DataTypes.FLOAT,
+             type: DataTypes.DECIMAL(10, 0),
             allowNull: false,
             defaultValue: 0,
         },
