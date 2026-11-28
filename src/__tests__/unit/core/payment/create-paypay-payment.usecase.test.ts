@@ -65,6 +65,21 @@ describe("CreatePayPayPaymentUseCase", () => {
       createdAt: new Date("2026-11-26T00:00:00.000Z"),
     });
 
+ const createCancelledPayment = (id: string): Payment =>
+    Payment.rehydrate({
+      id,
+      bookingId,
+      customerId,
+      tenantId,
+      dateRange: booking.dateRange,
+      paymentProvider: PaymentProvider.PAYPAY,
+      transactionId: `merchant-${id}`,
+      merchantPaymentId: `merchant-${id}`,
+      amount,
+      status: PaymentStatus.CANCELLED,
+      createdAt: new Date("2026-11-26T00:00:00.000Z"),
+    });
+
   const input = {
     bookingId,
     customerId,
@@ -114,6 +129,24 @@ describe("CreatePayPayPaymentUseCase", () => {
     );
   });
 
+  it("should ignore CANCELLED payments when checking the failed attempt limit", async () => {
+    paymentRepository.findAllByBookingId.mockResolvedValue([
+      createFailedPayment("payment-failed-001"),
+      createFailedPayment("payment-failed-002"),
+      createCancelledPayment("payment-cancelled-001"),
+      createCancelledPayment("payment-cancelled-002"),
+    ]);
+
+    const result = await useCase.execute(input);
+
+    expect(result.status).toBe(PaymentStatus.PROCESSING);
+
+    // Two FAILED attempts must not block a new payment.
+    expect(paymentRepository.save).toHaveBeenCalledTimes(1);
+    expect(payPayClient.createCode).toHaveBeenCalledTimes(1);
+    expect(paymentRepository.updatePayPayMetadata).toHaveBeenCalledTimes(1);
+  });
+
   it("should create a new PayPay payment and persist its QR metadata", async () => {
     const result = await useCase.execute(input);
 
@@ -148,6 +181,47 @@ describe("CreatePayPayPaymentUseCase", () => {
         redirectUrl: "https://paypay.example/qr/001",
       },
     );
+  });
+
+    it("should preserve PROCESSING payment when PayPay code creation times out", async () => {
+    const timeoutError = new PayPayApiError(
+      "PAYPAY_REQUEST_TIMEOUT",
+      "PayPay API request timed out. Axios code: ECONNABORTED",
+    );
+
+    payPayClient.createCode.mockRejectedValue(timeoutError);
+
+    await expect(
+      useCase.execute(input),
+    ).rejects.toBeInstanceOf(PayPayApiError);
+
+    // The local payment must have been persisted before the API call.
+    expect(paymentRepository.save).toHaveBeenCalledTimes(1);
+
+    const savedPayment =
+      paymentRepository.save.mock.calls[0][0];
+
+    // A timeout must never mark the payment as FAILED.
+    expect(savedPayment.status).toBe(
+      PaymentStatus.PROCESSING,
+    );
+
+    // The original merchantPaymentId must be preserved.
+    expect(savedPayment.merchantPaymentId).toBeTruthy();
+
+    expect(payPayClient.createCode).toHaveBeenCalledTimes(1);
+
+    expect(payPayClient.createCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        merchantPaymentId: savedPayment.merchantPaymentId,
+        amount,
+      }),
+    );
+
+    // PayPay did not confirm QR creation, so metadata must not be saved.
+    expect(
+      paymentRepository.updatePayPayMetadata,
+    ).not.toHaveBeenCalled();
   });
 
   it("should reject when the booking does not exist", async () => {
@@ -321,6 +395,51 @@ describe("CreatePayPayPaymentUseCase", () => {
     expect(paymentRepository.findByIdForUpdate).not.toHaveBeenCalled();
     expect(paymentRepository.save).not.toHaveBeenCalled();
     expect(payPayClient.createCode).not.toHaveBeenCalled();
+  });
+
+  it("should ignore CANCELLED payments during expired QR recovery", async () => {
+    const expiredPayment = createPayment({
+      paypayCodeId: "paypay-code-expired",
+      redirectUrl: "https://paypay.example/qr/expired",
+    });
+
+    const history = [
+      expiredPayment,
+      createFailedPayment("payment-failed-002"),
+      createCancelledPayment("payment-cancelled-001"),
+      createCancelledPayment("payment-cancelled-002"),
+    ];
+
+    paymentRepository.findAllByBookingId.mockResolvedValue(history);
+
+    paymentRepository.findByIdForUpdate.mockResolvedValue(
+      expiredPayment,
+    );
+
+    payPayClient.getPaymentDetails.mockRejectedValue(
+      new PayPayApiError(
+        "DYNAMIC_QR_PAYMENT_NOT_FOUND",
+        "Dynamic QR payment not found",
+        404,
+      ),
+    );
+
+    const result = await useCase.execute(input);
+
+    // The expired payment becomes the second FAILED attempt.
+    expect(expiredPayment.status).toBe(PaymentStatus.FAILED);
+
+    // Two FAILED attempts are below the limit of three.
+    expect(paymentRepository.save).toHaveBeenCalledTimes(2);
+
+    const replacementPayment =
+      paymentRepository.save.mock.calls[1][0];
+
+    expect(replacementPayment.id).not.toBe(expiredPayment.id);
+    expect(replacementPayment.status).toBe(PaymentStatus.PROCESSING);
+
+    expect(result.paymentId).toBe(replacementPayment.id);
+    expect(payPayClient.createCode).toHaveBeenCalledTimes(1);
   });
 
   it("should recover an expired QR and create a new payment attempt", async () => {

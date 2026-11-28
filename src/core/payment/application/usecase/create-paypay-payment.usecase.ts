@@ -58,7 +58,7 @@ export class CreatePayPayPaymentUseCase {
   async execute(input: {
     bookingId: string;
     customerId: string;
-}): Promise<CreatePaymentResult> {
+  }): Promise<CreatePaymentResult> {
     // Phase 1: Lock the booking and find or create an attempt.
     const attempt = await this.transactionManager.run(
       async (): Promise<PaymentAttempt> => {
@@ -134,7 +134,11 @@ export class CreatePayPayPaymentUseCase {
           };
         }
 
-        if (history.length >= 3) {
+        const failedAttempts = history.filter(
+          (payment) => payment.status === PaymentStatus.FAILED,
+        ).length;
+
+        if (failedAttempts >= 3) {
           throw new Error(
             "Maximum payment attempts reached. Manual intervention required.",
           );
@@ -417,8 +421,14 @@ export class CreatePayPayPaymentUseCase {
         currentPayment.fail();
 
         await this.paymentRepository.save(currentPayment);
+        const failedAttempts =
+          history.filter(
+            (payment) =>
+              payment.id !== currentPayment.id &&
+              payment.status === PaymentStatus.FAILED,
+          ).length + 1;
 
-        if (history.length >= 3) {
+        if (failedAttempts >= 3) {
           // Return normally so the transaction commits.
           // The exception is thrown outside the transaction below.
           return {

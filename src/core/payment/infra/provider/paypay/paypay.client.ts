@@ -173,22 +173,39 @@ export class PayPayClient {
     };
   }
 
-  private normalizeHttpError(error: unknown): never {
-    if (!axios.isAxiosError(error)) {
-      throw error;
-    }
-
-    const axiosError = error as AxiosError<unknown>;
-    const info = this.extractErrorInfo(
-      axiosError.response?.data
-    );
-
-    throw new PayPayApiError(
-      info.code ?? `HTTP_${axiosError.response?.status ?? "NETWORK"}`,
-      info.message ?? axiosError.message,
-      axiosError.response?.status
-    );
+private normalizeHttpError(error: unknown): never {
+  if (!axios.isAxiosError(error)) {
+    throw error;
   }
+
+  const axiosError = error as AxiosError<unknown>;
+
+  const info = this.extractErrorInfo(
+    axiosError.response?.data
+  );
+
+  const isTimeout =
+    axiosError.code === "ECONNABORTED" ||
+    axiosError.code === "ETIMEDOUT";
+
+  const errorCode =
+    info.code ??
+    (isTimeout
+      ? "PAYPAY_REQUEST_TIMEOUT"
+      : `HTTP_${axiosError.response?.status ?? "NETWORK"}`);
+
+  const errorMessage =
+    info.message ??
+    (isTimeout
+      ? `PayPay API request timed out. Axios code: ${axiosError.code}`
+      : `${axiosError.message}. Axios code: ${axiosError.code ?? "UNKNOWN"}`);
+
+  throw new PayPayApiError(
+    errorCode,
+    errorMessage,
+    axiosError.response?.status
+  );
+}
 
   private extractData<T>(
     response: PayPayApiResponse<T>
