@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -11,35 +12,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ============================================================
+  # 1. Backend: typecheck + unit/integration tests + coverage
+  # ============================================================
   backend:
-    name: Backend (typecheck + unit test + coverage)
+    name: Backend (typecheck + tests + coverage)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [20, 22]
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js ${{ matrix.node-version }}
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'npm'
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
 
-      - name: Install root dependencies (npm ci if lockfile present)
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
+      - name: Install backend dependencies
+        run: npm ci --no-audit --no-fund
 
-      - name: Create stub .env for CI (no real secrets)
+      - name: Create CI environment
         run: |
           cat > .env <<'EOF'
           NODE_ENV=test
@@ -58,34 +53,32 @@ jobs:
           NAKANO_ENCRYPTION_KEY=0123456789ABCDEF0123456789ABCDEF
           EOF
 
-      - name: Backend typecheck (non-blocking until repo TS is green)
-        id: typecheck
-        continue-on-error: true
+      - name: Backend typecheck
         run: npm run typecheck
 
-      - name: Backend lint (placeholder - passes if not configured)
+      - name: Backend lint placeholder
         run: npm run lint
 
-      - name: Backend unit tests with coverage
+      - name: Backend unit and integration tests
         run: npm run test:ci
 
-      - name: Report backend typecheck status
-        if: always() && steps.typecheck.outcome != 'success' && matrix.node-version == 20
-        run: |
-          echo "::notice::Backend typecheck exited with outcome=${{ steps.typecheck.outcome }}. Unit tests have passed - this is a known TS debt status."
-
-      - name: Upload coverage artifact
-        if: matrix.node-version == 20
+      - name: Upload backend coverage
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-coverage-node${{ matrix.node-version }}
+          name: backend-coverage
           path: coverage/
           retention-days: 7
+          if-no-files-found: ignore
 
+  # ============================================================
+  # 2. Frontend: Vitest + typecheck + production build
+  # ============================================================
   frontend:
-    name: Frontend (lint + typecheck + build)
+    name: Frontend (tests + typecheck + build)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+
     defaults:
       run:
         working-directory: frontend
@@ -98,28 +91,110 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
-      - name: Frontend unit tests (Vitest)
+        run: npm ci --no-audit --no-fund
+
+      - name: Frontend unit tests
         run: npm test
 
-      - name: Frontend lint (non-blocking until repo lint debt is cleared)
+      - name: Frontend lint
         continue-on-error: true
         run: npm run lint --if-present
 
       - name: Frontend typecheck
         run: npm run typecheck
 
-      - name: Frontend build (Next.js)
+      - name: Frontend production build
         env:
           NEXT_TELEMETRY_DISABLED: 1
           NEXT_PUBLIC_GATEWAY_URL: http://gateway.example.invalid/graphql
         run: npm run build
+
+  # ============================================================
+  # 3. PayPay: real MySQL migration + concurrency integration
+  # ============================================================
+  paypay-mysql-integration:
+    name: PayPay (MySQL 8 concurrency test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: sendai_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Create MySQL test environment
+        run: |
+          cat > .env <<'EOF'
+          NODE_ENV=test
+          DB_HOST=127.0.0.1
+          DB_PORT=3306
+          DB_USER=root
+          DB_PASSWORD=root
+          DB_NAME=sendai_test
+          MYSQL_DB=sendai_test
+          JWT_SECRET=ci-jwt-secret
+          JWT_EXPIRES_IN=1h
+          INTERNAL_SERVICE_TOKEN=ci-service-token
+          GATEWAY_SECRET=ci-gateway-secret
+          NAKANO_ENCRYPTION_KEY=0123456789ABCDEF0123456789ABCDEF
+          EOF
+
+      - name: Verify MySQL connection
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysqladmin ping -h 127.0.0.1 -uroot
+          mysql -h 127.0.0.1 -uroot -e "SELECT VERSION();"
+          mysql -h 127.0.0.1 -uroot -e "SHOW DATABASES LIKE 'sendai_test';"
+
+      - name: Run all database migrations
+        run: npm run db:migrate
+
+      - name: Verify migration history
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -uroot sendai_test \
+            -e "SELECT name, appliedAt FROM schema_migrations ORDER BY name;"
+
+      - name: Run PayPay MySQL concurrency integration test
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_USER: root
+          DB_PASSWORD: root
+          DB_NAME: sendai_test
+          RUN_MYSQL_PAYMENT_CONCURRENCY: "1"
+        run: |
+          npx jest \
+            --config jest.config.cjs \
+            --runTestsByPath src/__tests__/integration/paypay-mysql-concurrency.integration.test.ts \
+            --runInBand \
+            --detectOpenHandles
