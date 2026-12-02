@@ -34,6 +34,10 @@ import { registerWisdom } from "./container/registrations/wisdom.register"
 import dns from 'dns';
 import { registerEventBus } from "@/modules/container/event.bus.register"
 import registerLocationDependencies from "@/modules/container/location.container"
+import registerCalendarDependencies from "@/modules/container/calendar.register"
+import { initCalendarSlotModel } from "@/core/calendar/infrastructure/models/calendar-slot.model"
+import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens"
+import { SequelizeTransactionManager } from "@/core/shared/infrastructure/transaction/sequelize-transaction-manager"
 
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 // ⭐ 注册 DI
@@ -42,14 +46,31 @@ console.log("  ✅ Audit container loaded")
 cacheContainer()
 console.log("  ✅ Cache container loaded")
 // Location must be registered in the Wisdom process,
-// because ListingAgent depends on ILocationRepository.
 registerLocationDependencies()
 console.log("  ✅ Location container loaded")
+// because ListingAgent depends on ILocationRepository.
 registerListingDependencies()
 registerPicture()
 console.log("  ✅ Listing container loaded")
+
+// Calendar must be registered in the Wisdom process.
+// BookingAgent resolves CreateBookingUseCase, which injects CalendarRepository.
+registerCalendarDependencies()
+console.log("  ✅ Calendar container loaded")
+// Register the shared SQL transaction manager in the Wisdom process.
+// CreateBookingUseCase depends on TOKENS_SHARED.sequelizeTransactionManager.
+if (!container.isRegistered(TOKENS_SHARED.sequelizeTransactionManager)) {
+  container.registerSingleton(
+    TOKENS_SHARED.sequelizeTransactionManager,
+    SequelizeTransactionManager
+  );
+}
+
+console.log("  ✅ Sequelize transaction manager loaded")
+
 BookingRegister()
 console.log("  ✅ Booking container loaded")
+
 registerWisdom()
 console.log("  ✅ Wisdom container loaded")
 registerEventBus()
@@ -57,6 +78,7 @@ console.log("  ✅ Event Bus container loaded")
 // ⭐ MySQL — initialize BookingModel so SequelizeBookingRepository works
 await connectMySQL()
 initBookingModel(sequelize)
+initCalendarSlotModel(sequelize)
 initPictureModel(sequelize)
 initAssociations()
 console.log("✅ MySQL connected & BookingModel initialized")

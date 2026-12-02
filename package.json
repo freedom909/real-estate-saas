@@ -19,7 +19,8 @@
     "ci": "npm run typecheck && npm run test:ci",
     "dev:wisdom": "tsx watch src/wisdom/index.ts",
     "dev:user": "tsx watch src/subgraphs/user/index.ts",
-    "build:all": "npx tsc src/subgraphs/**/*.index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "build:all": "npm run build",
     "dev:audit": "tsx watch src/subgraphs/audit/index.ts",
     "dev:auth": "tsx watch src/subgraphs/auth/index.ts",
     "dev:calendar": "tsx watch src/subgraphs/calendar/index.ts",
@@ -40,7 +41,7 @@
     "dev:service0": "npm-run-all --parallel dev:audit dev:user dev:tenant dev:location dev:listing dev:amenity dev:admin",
     "dev:service1": "npm-run-all --parallel dev:auth dev:account dev:review dev:voice dev:cart dev:calendar",
     "dev:service2": "npm-run-all --parallel dev:booking dev:payment dev:ai",
-    "dev:backend": "npm-run-all --parallel dev:service0 dev:service1 dev:gateway",
+    "dev:backend": "npm-run-all --parallel dev:service0 dev:service1",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:all": "npm-run-all --parallel dev:backend dev:frontend dev:owner"
   },

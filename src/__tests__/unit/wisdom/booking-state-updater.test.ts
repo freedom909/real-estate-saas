@@ -60,6 +60,31 @@ describe("BookingStateUpdater", () => {
       expect(loadedSession!.searchResults![0].title).toBe("Flower Room");
     });
 
+    it("should enter BOOKING after BOOKING_CREATED", () => {
+  const ctx = makeMemoryContext();
+
+  updater.apply(ctx, {
+    type: "BOOKING_CREATED",
+    content: {
+      id: "booking-1",
+    },
+  });
+
+  const session = sessionStore.get(ctx.sessionId);
+
+  expect(session).toBeDefined();
+  expect(session!.bookingDraft).toBeDefined();
+
+  expect(session!.bookingDraft!.status).toBe(
+    BookingState.BOOKING
+  );
+
+  expect(session!.currentFocus).toMatchObject({
+    entityId: "booking-1",
+    source: "BOOKING_CREATED",
+  });
+});
+
     it("should update search results when new search is performed", () => {
       const ctx = makeMemoryContext();
 

@@ -1,9 +1,14 @@
 /** @type {import('ts-jest').JestConfigWithTsJest} */
 module.exports = {
+  modulePathIgnorePatterns: ["<rootDir>/dist/"],
   preset: "ts-jest",
   testEnvironment: "node",
   testMatch: ["**/__tests__/**/*.test.ts", "**/__tests__/**/*.spec.ts"],
-  testPathIgnorePatterns: ["/node_modules/", "__tests__/e2e/"],
+  testPathIgnorePatterns: [
+  "/node_modules/",
+  "<rootDir>/dist/",
+  "__tests__/e2e/",
+],
   collectCoverageFrom: [
     "src/**/*.ts",
     "!src/**/*.d.ts",

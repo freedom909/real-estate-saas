@@ -1,3 +1,5 @@
+//src/wisdom/resolvers/resolvers.ts
+
 import { container } from "tsyringe";
 
 import { AIRequestFactory } from "./aiRequest.factory";

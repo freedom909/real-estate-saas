@@ -250,7 +250,7 @@ console.dir(
       success: true,
       domain: semantic.domain as any,
       primaryAction: { name: action, confidence: semantic.confidence ?? 0 },
-      summary: `${searchResult.total}件の物件が見つかりました。`,
+      summary: `${searchResult.total} 件の物件が見つかりました。`,
       artifacts: [{
         type: ArtifactType.LISTING_SEARCH_RESULT,
         content: { ...(searchResult as any), listings: chatListings, },

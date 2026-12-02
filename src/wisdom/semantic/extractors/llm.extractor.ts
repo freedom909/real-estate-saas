@@ -30,12 +30,12 @@ Domains: LISTING, BOOKING, REVIEW, GENERAL
 Available primaryAction:
 - OPTIMIZE_TITLE, OPTIMIZE_DESCRIPTION, SEO_ANALYSIS
 - SEARCH_LISTING, CHECK_AVAILABILITY, GET_LISTING
-- CREATE_BOOKING, CANCEL_BOOKING, GET_MY_BOOKINGS
+- CREATE_BOOKING, CANCEL_BOOKING, GET_MY_BOOKINGS, PROCESS_PAYMENT
 - GENERAL
 
 Rules:
 - primaryAction is REQUIRED
-- Extract entities: LISTING_ID, LOCATION, DATE_RANGE, CUSTOMER_COUNT, ORDINAL, SELECTION_CRITERIA
+- Extract entities: LISTING_ID, BOOKING_ID, LOCATION, DATE_RANGE, CUSTOMER_COUNT, ORDINAL, SELECTION_CRITERIA
 - ORDINAL: "first", "second", "third", "last", "latest"
 
 Output: {"domain":"...","primaryAction":"...","confidence":0.95,"entities":[{"type":"...","value":"..."}]}
@@ -44,6 +44,8 @@ Examples:
 User: "show me rooms in Kyoto" => {"domain":"LISTING","primaryAction":"SEARCH_LISTING","confidence":0.95,"entities":[{"type":"LOCATION","value":"Kyoto"}]}
 User: "optimize the title of listing 456" => {"domain":"LISTING","primaryAction":"OPTIMIZE_TITLE","confidence":0.95,"entities":[{"type":"LISTING_ID","value":"456"}]}
 User: "show my bookings" => {"domain":"BOOKING","primaryAction":"GET_MY_BOOKINGS","confidence":0.95,"entities":[]}
+User: "Please pay for booking 123e4567-e89b-12d3-a456-426614174000" => {"domain":"BOOKING","primaryAction":"PROCESS_PAYMENT","confidence":0.98,"entities":[{"type":"BOOKING_ID","value":"123e4567-e89b-12d3-a456-426614174000"}]}
+User: "この予約の支払いをしたいです" => {"domain":"BOOKING","primaryAction":"PROCESS_PAYMENT","confidence":0.95,"entities":[]}
 User: "book the first one" => {"domain":"BOOKING","primaryAction":"CREATE_BOOKING","confidence":0.95,"entities":[{"type":"ORDINAL","value":"first"}]}
 
 User input:
@@ -124,6 +126,7 @@ return new SemanticContext(
       CANCEL_BOOKING: AgentAction.CANCEL_BOOKING,
       CONFIRM_BOOKING: AgentAction.CONFIRM_BOOKING,
       GET_MY_BOOKINGS: AgentAction.GET_MY_BOOKINGS,
+      PROCESS_PAYMENT: AgentAction.PROCESS_PAYMENT,
       GENERAL: AgentAction.GENERAL,
     };
     return map[action?.toUpperCase()] ?? AgentAction.GENERAL;
@@ -149,6 +152,7 @@ return new SemanticContext(
       AgentAction.MODIFY_BOOKING,
       AgentAction.GET_BOOKING,
       AgentAction.GET_MY_BOOKINGS,
+      AgentAction.PROCESS_PAYMENT,
     ];
     if (bookingActions.includes(action)) return AIDomain.BOOKING;
 

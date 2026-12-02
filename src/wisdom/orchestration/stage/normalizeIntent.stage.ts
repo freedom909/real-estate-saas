@@ -23,6 +23,22 @@ export class NormalizeIntentStage implements IPipelineStage {
     const semantic = ctx.resolvedSemantic;
     if (!semantic) return ctx;
 
+    // Payment is an explicit action. Never rewrite it as CREATE_BOOKING,
+    // even when the session contains an unfinished booking draft.
+    if (semantic.action?.type === AgentAction.PROCESS_PAYMENT) {
+      return ctx;
+    }
+    // A new listing search must take priority over an unfinished booking draft.
+if (semantic.action?.type === AgentAction.SEARCH_LISTING) {
+  console.log("[NormalizeIntent] New listing search detected; skip booking restoration:", {
+    action: semantic.action.type,
+    domain: semantic.domain,
+    rawInput: semantic.rawInput,
+    previousBookingStatus: ctx.sessionMemory?.bookingDraft?.status,
+  });
+
+  return ctx;
+}
     const raw = semantic.rawInput.toLowerCase();
 
     // --------------------------------------------------
@@ -80,8 +96,7 @@ export class NormalizeIntentStage implements IPipelineStage {
     // 4. 判断是否需要恢复预约意图
     // --------------------------------------------------
 
-    const shouldContinueBooking =
-      isWaitingForDates && hasDateEntity;
+    const shouldContinueBooking = isWaitingForDates && !hasDateEntity;
 
     const shouldNormalizeBooking =
       (hasBookingIntent &&

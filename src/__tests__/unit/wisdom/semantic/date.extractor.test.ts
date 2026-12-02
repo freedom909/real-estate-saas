@@ -94,6 +94,66 @@ describe("DateExtractor", () => {
         .toBe("2026-12-18");
     });
 
+   it("should extract a date range using single Kanji numerals", () => {
+  const entities = extractor.extract(
+    "12月一日から三日まで予約したい",
+  );
+
+  expect(getValue(entities, EntityType.CHECK_IN_DATE))
+    .toBe("2026-12-01");
+
+  expect(getValue(entities, EntityType.CHECK_OUT_DATE))
+    .toBe("2026-12-03");
+});
+
+it("should extract a date range using teen Kanji numerals", () => {
+  const entities = extractor.extract(
+    "12月十一日から十三日まで予約したい",
+  );
+
+  expect(getValue(entities, EntityType.CHECK_IN_DATE))
+    .toBe("2026-12-11");
+
+  expect(getValue(entities, EntityType.CHECK_OUT_DATE))
+    .toBe("2026-12-13");
+});
+
+it("should extract a date range using twenty-series Kanji numerals", () => {
+  const entities = extractor.extract(
+    "12月二十日から二十二日まで予約したい",
+  );
+
+  expect(getValue(entities, EntityType.CHECK_IN_DATE))
+    .toBe("2026-12-20");
+
+  expect(getValue(entities, EntityType.CHECK_OUT_DATE))
+    .toBe("2026-12-22");
+});
+
+it("should extract a date range ending on the thirty-first", () => {
+  const entities = extractor.extract(
+    "12月二十九日から三十一日まで予約したい",
+  );
+
+  expect(getValue(entities, EntityType.CHECK_IN_DATE))
+    .toBe("2026-12-29");
+
+  expect(getValue(entities, EntityType.CHECK_OUT_DATE))
+    .toBe("2026-12-31");
+});
+
+it("should reject invalid Kanji dates", () => {
+  const entities = extractor.extract(
+    "12月三十二日から三十三日まで予約したい",
+  );
+
+  expect(getValue(entities, EntityType.CHECK_IN_DATE))
+    .toBeUndefined();
+
+  expect(getValue(entities, EntityType.CHECK_OUT_DATE))
+    .toBeUndefined();
+});
+
     it("should extract a date range using 〜", () => {
       const entities = extractor.extract(
         "12月15日〜12月18日でお願いします",

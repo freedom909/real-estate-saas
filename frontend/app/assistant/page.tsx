@@ -92,70 +92,229 @@ function stopSpeaking() {
   }
 }
 
+
+function getListingImage(listing: any): string {
+  const candidates = [
+    listing?.picture,
+    listing?.pictures,
+    listing?.image,
+    listing?.images,
+  ];
+
+  for (const candidate of candidates) {
+    const items = Array.isArray(candidate) ? candidate : [candidate];
+
+    for (const item of items) {
+      if (typeof item === "string" && item.trim()) {
+        return item;
+      }
+
+      if (typeof item?.url === "string" && item.url.trim()) {
+        return item.url;
+      }
+    }
+  }
+
+  return "https://picsum.photos/400/250";
+}
+
 function ListingResult({ content }: { content: any }) {
   const listings = Array.isArray(content)
     ? content
-    : content?.listings
+    : Array.isArray(content?.listings)
       ? content.listings
       : [content];
 
   return (
     <div className="flex gap-3 overflow-x-auto pb-2">
-      {listings.map((listing: any, i: number) => (
-        <Link
-          key={i}
-          href={`/listing/${listing.id}`}
-          className="min-w-[220px] max-w-[260px] shrink-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md"
-        >
-          <img
-            src={listing.picture?.[0] || "https://picsum.photos/400/250"}
-            alt={listing.title || "Listing"}
-            className="h-32 w-full object-cover"
-          />
-          <div className="p-3">
-            <h4 className="text-sm font-bold text-gray-800 line-clamp-1">
-              {listing.title || "Untitled"}
-            </h4>
-            {listing.locationId && (
-              <p className="mt-0.5 text-xs text-gray-400 line-clamp-1"><LocationAddress locationId={listing.locationId} /></p>
-            )}
-            <div className="mt-2 flex items-center justify-between">
-              <span className="text-lg font-bold text-blue">
-                ¥{listing.pricePerNight || "-"}
-              </span>
-              <span className="text-xs text-blue-500 underline">View details</span>
+      {listings.map((listing: any, i: number) => {
+        const listingId = listing?.id || listing?.listingId;
+
+        const listingTitle =
+          listing?.title ||
+          listing?.listingTitle ||
+          listing?.name ||
+          "Untitled";
+
+        const imageUrl = getListingImage(listing);
+
+        return (
+          <Link
+            key={listingId || i}
+            href={listingId ? `/listing/${listingId}` : "#"}
+            className="min-w-[220px] max-w-[260px] shrink-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md"
+          >
+            <img
+              src={imageUrl}
+              alt={listingTitle}
+              className="h-32 w-full object-cover"
+              onError={(event) => {
+                event.currentTarget.onerror = null;
+                event.currentTarget.src =
+                  "https://picsum.photos/400/250";
+              }}
+            />
+
+            <div className="p-3">
+              <h4 className="text-sm font-bold text-gray-800 line-clamp-1">
+                {listingTitle}
+              </h4>
+
+              {listing?.locationId && (
+                <p className="mt-0.5 text-xs text-gray-400 line-clamp-1">
+                  <LocationAddress locationId={listing.locationId} />
+                </p>
+              )}
+
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-lg font-bold text-blue">
+                  ¥{listing?.pricePerNight ?? "-"}
+                </span>
+
+                <span className="text-xs text-blue-500 underline">
+                  View details
+                </span>
+              </div>
             </div>
-          </div>
-        </Link>
-      ))}
+          </Link>
+        );
+      })}
     </div>
   );
 }
 
+
+
 function ArtifactCard({ artifact }: { artifact: { type: string; content: any } }) {
-  if (artifact.type === "LISTING_SEARCH_RESULT" || artifact.type === "LISTING_SELECTED") {
+  if (
+    artifact.type === "LISTING_SEARCH_RESULT" ||
+    artifact.type === "LISTING_SELECTED"
+  ) {
     return <ListingResult content={artifact.content} />;
   }
 
-  if (artifact.type === "BOOKING_CREATED" || artifact.type === "BOOKING_GET") {
+  if (
+    artifact.type === "BOOKING_CREATED" ||
+    artifact.type === "BOOKING_GET"
+  ) {
     const booking = artifact.content;
+
     return (
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
         <span className="mb-1 inline-block rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700">
           Booking
         </span>
         <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-xs text-gray-700">
-          {typeof booking === "string" ? booking : JSON.stringify(booking, null, 2)}
+          {typeof booking === "string"
+            ? booking
+            : JSON.stringify(booking, null, 2)}
         </pre>
       </div>
     );
   }
 
+  // PayPay payment artifact
+  if (artifact.type === "PAYMENT_CREATED") {
+    const payment = artifact.content ?? {};
+
+    const paymentId = payment.paymentId;
+    const merchantPaymentId = payment.merchantPaymentId;
+    const redirectUrl = payment.redirectUrl;
+    const status = String(payment.status ?? "PROCESSING").toUpperCase();
+
+    const isValidPayPayUrl = (() => {
+      if (typeof redirectUrl !== "string" || !redirectUrl.trim()) {
+        return false;
+      }
+
+      try {
+        const url = new URL(redirectUrl);
+
+        const allowedHosts = [
+          "stg-www.sandbox.paypay.ne.jp",
+          "www.paypay.ne.jp",
+        ];
+
+        return (
+          url.protocol === "https:" &&
+          allowedHosts.includes(url.hostname) &&
+          url.pathname.startsWith("/app/cashier")
+        );
+      } catch {
+        return false;
+      }
+    })();
+
+    const handlePayPayPayment = () => {
+      if (!isValidPayPayUrl) {
+        console.error("Invalid PayPay redirect URL");
+        return;
+      }
+
+      window.location.assign(redirectUrl);
+    };
+
+    return (
+      <div className="w-full max-w-md rounded-xl border border-blue-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center justify-between">
+          <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
+            PayPay
+          </span>
+
+          <span className="rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-800">
+            {status === "PROCESSING" ? "決済待ち" : status}
+          </span>
+        </div>
+
+        <h3 className="mt-3 text-base font-bold text-gray-900">
+          PayPayでお支払い
+        </h3>
+
+        <p className="mt-1 text-sm text-gray-600">
+          下のボタンを押してPayPayの決済画面に進んでください。
+        </p>
+
+        {paymentId && (
+          <p className="mt-3 break-all text-xs text-gray-500">
+            Payment ID: {paymentId}
+          </p>
+        )}
+
+        {merchantPaymentId && (
+          <p className="mt-1 break-all text-xs text-gray-500">
+            Merchant Payment ID: {merchantPaymentId}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={handlePayPayPayment}
+          disabled={!isValidPayPayUrl}
+          className="mt-4 w-full rounded-lg bg-red-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:bg-gray-400"
+        >
+          PayPayで支払う
+        </button>
+
+        {!isValidPayPayUrl && (
+          <p className="mt-2 text-xs text-red-600">
+            決済URLが無効です。もう一度お問い合わせください。
+          </p>
+        )}
+
+        <p className="mt-3 text-xs text-gray-500">
+          ※ 決済が完了するまで、この支払いは成功扱いになりません。
+        </p>
+      </div>
+    );
+  }
+
+  // Default artifact rendering
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       <span className="mb-1 inline-block rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
         {artifact.type.replace(/_/g, " ")}
       </span>
+
       <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-xs text-gray-700">
         {typeof artifact.content === "string"
           ? artifact.content
@@ -165,18 +324,21 @@ function ArtifactCard({ artifact }: { artifact: { type: string; content: any } }
   );
 }
 
+
 export default function AssistantPage() {
   const Chatbot = () => {
     const [messages, setMessages] = useState<Message[]>([
       {
         id: 1,
-        text: "こんにちは！ミニ宿のアシスタントです。どのようにお手伝いしましょうか？",
+        text: "こんにちは！民宿のアシスタントです。どのようにお手伝いしましょうか？",
         sender: "bot",
         timestamp: new Date().toLocaleTimeString(),
       },
     ]);
     const [inputText, setInputText] = useState("");
     const [isOpen, setIsOpen] = useState(false);
+    // Temporary test mode: completely isolate text chat from voice.
+    const TEXT_ONLY_MODE = false;
     const [micState, setMicState] = useState<MicState>("idle");
     const [speakingId, setSpeakingId] = useState<number | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -202,14 +364,48 @@ export default function AssistantPage() {
       scrollToBottom();
     }, [messages]);
 
-    // Speak bot messages automatically
-    useEffect(() => {
-      const lastBotMsg = [...messages].reverse().find((m) => m.sender === "bot");
-      if (lastBotMsg && !speakingId) {
-        setSpeakingId(lastBotMsg.id);
-        speak(lastBotMsg.text).then(() => setSpeakingId(null));
-      }
-    }, [messages]);
+// Speak only the newly added bot message
+const lastSpokenMessageIdRef = useRef<number | null>(null);
+const speechGenerationRef = useRef(0);
+
+useEffect(() => {
+  // TEXT_ONLY_MODE: never start speech synthesis.
+  if (TEXT_ONLY_MODE) {
+    stopSpeaking();
+    setSpeakingId(null);
+    return;
+  }
+
+  const lastMessage = messages[messages.length - 1];
+
+  if (!lastMessage || lastMessage.sender !== "bot") {
+    return;
+  }
+
+  if (lastSpokenMessageIdRef.current === lastMessage.id) {
+    return;
+  }
+
+  lastSpokenMessageIdRef.current = lastMessage.id;
+
+  const generation = ++speechGenerationRef.current;
+
+  stopSpeaking();
+  setSpeakingId(lastMessage.id);
+
+  speak(lastMessage.text).then(() => {
+    if (speechGenerationRef.current === generation) {
+      setSpeakingId(null);
+    }
+  });
+
+  return () => {
+    if (speechGenerationRef.current === generation) {
+      speechGenerationRef.current++;
+      stopSpeaking();
+    }
+  };
+}, [messages]);
 
     const handleSendMessage = async (text?: string) => {
       const msg = text || inputText;
@@ -256,6 +452,9 @@ export default function AssistantPage() {
           timestamp: new Date().toLocaleTimeString(),
         };
         setMessages((prev) => [...prev, errorMessage]);
+      } finally {
+        // Reset voice processing state after every request
+        setMicState("idle");
       }
     };
 
@@ -320,16 +519,24 @@ export default function AssistantPage() {
       else if (!isProcessing) startListening();
     };
 
-    const toggleSpeakMessage = (msg: Message) => {
-      if (speakingId === msg.id) {
-        stopSpeaking();
-        setSpeakingId(null);
-      } else {
-        stopSpeaking();
-        setSpeakingId(msg.id);
-        speak(msg.text).then(() => setSpeakingId(null));
-      }
-    };
+const toggleSpeakMessage = (msg: Message) => {
+  const generation = ++speechGenerationRef.current;
+
+  if (speakingId === msg.id) {
+    stopSpeaking();
+    setSpeakingId(null);
+    return;
+  }
+
+  stopSpeaking();
+  setSpeakingId(msg.id);
+
+  speak(msg.text).then(() => {
+    if (speechGenerationRef.current === generation) {
+      setSpeakingId(null);
+    }
+  });
+};
 
     useEffect(() => {
       return () => {
@@ -471,7 +678,7 @@ export default function AssistantPage() {
                     >
                       {message.text}
                       {/* Speak button for bot messages */}
-                      {message.sender === "bot" && (
+                      {message.sender === "bot" && !TEXT_ONLY_MODE && (
                         <button
                           onClick={() => toggleSpeakMessage(message)}
                           style={{
@@ -651,7 +858,7 @@ export default function AssistantPage() {
                   />
 
                   {/* Mic Button */}
-                  {isSupported && (
+                  {isSupported && !TEXT_ONLY_MODE && (
                     <button
                       onClick={toggleListening}
                       disabled={isProcessing}

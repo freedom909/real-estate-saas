@@ -216,6 +216,77 @@ private extractJapaneseDateRange(message: string): SemanticEntity[] {
   // 12月1日から10日
   // 12月1日-10日
 
+    // Japanese kanji date range:
+  // 1月の一日から3日まで
+  // 1月1日から三日まで
+  // 12月二十日から二十二日まで
+
+  const kanjiRangeMatch = message.match(
+    /(\d{1,2})\u6708(?:\u306e)?([〇零一二三四五六七八九十\d]{1,3})\u65e5?\u304b\u3089([〇零一二三四五六七八九十\d]{1,3})\u65e5\u307e\u3067/
+  );
+
+  if (kanjiRangeMatch) {
+    const parseJapaneseNumber = (value: string): number => {
+      if (/^\d+$/.test(value)) {
+        return Number(value);
+      }
+
+      const digits: Record<string, number> = {
+        "〇": 0,
+        "零": 0,
+        "一": 1,
+        "二": 2,
+        "三": 3,
+        "四": 4,
+        "五": 5,
+        "六": 6,
+        "七": 7,
+        "八": 8,
+        "九": 9,
+      };
+
+      if (value === "十") return 10;
+
+      if (value.includes("十")) {
+        const [tens, ones] = value.split("十");
+
+        return (
+          (tens ? digits[tens] * 10 : 10) +
+          (ones ? digits[ones] : 0)
+        );
+      }
+
+      return digits[value] ?? NaN;
+    };
+
+    const inMonth = Number(kanjiRangeMatch[1]);
+    const inDay = parseJapaneseNumber(kanjiRangeMatch[2]);
+    const outDay = parseJapaneseNumber(kanjiRangeMatch[3]);
+
+    const range = this.resolveDateRange(
+      inMonth,
+      inDay,
+      inMonth,
+      outDay,
+    );
+
+    if (!range) {
+      return [];
+    }
+
+    return [
+      {
+        type: EntityType.CHECK_IN_DATE,
+        value: range.checkIn,
+        confidence: 0.95,
+      },
+      {
+        type: EntityType.CHECK_OUT_DATE,
+        value: range.checkOut,
+        confidence: 0.95,
+      },
+    ];
+  }
   const jpRangeMatch = message.match(
     /(\d{1,2})月(\d{1,2})日?\s*(?:から|〜|～|~|－|-)\s*(?:(\d{1,2})月)?(\d{1,2})日?(?:まで)?/
   );

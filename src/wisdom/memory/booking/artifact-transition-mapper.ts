@@ -68,7 +68,7 @@ export class ArtifactTransitionMapper {
 
       case "BOOKING_CREATED":
         return {
-          type: BookingEvent.CONFIRM,
+          type: BookingEvent.BOOKING_CREATED,
           payload: artifact.content,
         };
 

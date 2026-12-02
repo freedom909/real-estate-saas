@@ -81,10 +81,13 @@ export class VoiceController {
             identity: {
               user: (req as any).user,
             },
-            runtime: {
-              locale: language,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            },
+runtime: {
+  locale: language,
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  session: {
+    id: (req as any).user?.sessionId,
+  },
+},
             resources: {},
           });
 

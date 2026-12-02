@@ -16,7 +16,7 @@ import { CompleteBookingUseCase } from "@/core/booking/application/usecases/comp
 import { GetBookingsForCustomerUseCase } from "@/core/booking/application/usecases/getBookingsForCustomer.useCase";
 import { WISDOM_TOKENS } from "@/wisdom/container/tokens/wisdom.tokens";
 import { MemorySessionStore } from "@/wisdom/memory/session/session-memory.store";
-import { getCachedSearchResults } from "@/wisdom/memory/search-results-cache";
+
 import { BookingVoiceMapper, BookingVoiceInput } from "./bookingPresentation/voice.mapper";
 import { BookingState } from "@/core/booking/domain/state/booking-state";
 
@@ -92,13 +92,13 @@ export class BookingAgent implements IDomainAgent {
 
 const sessionId = context.runtime?.sessionId ?? "default";
 
-// Restore the previous booking draft from the session store.
 const sessionMemory = this.sessionStore.get(sessionId);
+
 const previousDraft = sessionMemory?.bookingDraft;
 
-// Restore cached search results if the current request has none.
+// Restore search results from the unified session store.
 if (searchResults.length === 0) {
-  searchResults = getCachedSearchResults(sessionId) ?? [];
+  searchResults = sessionMemory?.searchResults ?? [];
 }
 
 console.log("[BookingAgent] Previous booking draft:", {

@@ -31,7 +31,7 @@ import { EntityType } from "@/wisdom/shared/enums/entity-type.enum";
 import { AIDomain } from "@/wisdom/shared/enums/domain.enum";
 import { AgentAction } from "@/wisdom/shared/enums/action.enum";
 import { MemorySessionStore } from "@/wisdom/memory/session/session-memory.store";
-import { cacheSearchResults } from "@/wisdom/memory/search-results-cache";
+
 
 // Cache rows in the real pipeline come from toChatListingRow() and carry
 // `pricePerNight` (NOT `price`). Keep the realistic shape here on purpose.
@@ -41,19 +41,56 @@ const ROWS = [
   { id: "listing-mid", title: "Standard Room", pricePerNight: 20000, numOfCustomers: 2 },
 ];
 
-function makeAgent() {
+function makeAgent(sessionStore = new MemorySessionStore()) {
   const createBookingUseCase = { execute: jest.fn() };
   const unused = { execute: jest.fn() };
-  const agent = new BookingAgent(
-    unused as any, // cancel
-    createBookingUseCase as any, // create
-    unused as any, // get
-    unused as any, // confirm
-    unused as any, // complete
-    unused as any, // getForCustomer
-    new MemorySessionStore() as any,
+
+  const processPaymentCapability = {
+    execute: jest.fn(),
+  };
+
+  const searchListingUseCase = {
+    execute: jest.fn(),
+  };
+
+  const getLocationsUseCase = {
+    execute: jest.fn(),
+  };
+
+  const listingReferenceResolver = new ListingReferenceResolver(
+    searchListingUseCase as any,
+    getLocationsUseCase as any,
   );
-  return { agent, createBookingUseCase };
+
+  const agent = new BookingAgent(
+    unused as any,
+    createBookingUseCase as any,
+    unused as any,
+    unused as any,
+    unused as any,
+    unused as any,
+    sessionStore as any,
+
+  );
+
+  return {
+    agent,
+    createBookingUseCase,
+    processPaymentCapability,
+    searchListingUseCase,
+    getLocationsUseCase,
+    sessionStore,
+  };
+}
+
+function saveSearchResults(
+  sessionStore: MemorySessionStore,
+  sessionId: string,
+  listings: any[],
+) {
+  const session = sessionStore.getOrCreate(sessionId);
+  session.searchResults = listings;
+  sessionStore.set(sessionId, session);
 }
 
 function makeContext(sessionId: string) {
@@ -143,8 +180,11 @@ describe("一番安い → cheapest-listing selection regression", () => {
 
   // ── 4. BookingAgent price-based selection (pricePerNight-shaped rows) ──
   it("BookingAgent: SELECTION_CRITERIA 'CHEAPEST' picks the cheapest cached listing", async () => {
-    cacheSearchResults("s-cheap", ROWS);
-    const { agent, createBookingUseCase } = makeAgent();
+const sessionStore = new MemorySessionStore();
+
+saveSearchResults(sessionStore, "s-cheap", ROWS);
+
+const { agent, createBookingUseCase } = makeAgent(sessionStore);
 
     const res = await agent.execute(
       makeBookingSemantic("一番安いもんを注文してください。", [
@@ -159,8 +199,11 @@ describe("一番安い → cheapest-listing selection regression", () => {
   });
 
   it("BookingAgent: SELECTION_CRITERIA 'MOST_EXPENSIVE' picks the priciest cached listing", async () => {
-    cacheSearchResults("s-expensive", ROWS);
-    const { agent } = makeAgent();
+const sessionStore = new MemorySessionStore();
+
+saveSearchResults(sessionStore, "s-expensive", ROWS);
+
+const { agent, createBookingUseCase } = makeAgent(sessionStore);
 
     const res = await agent.execute(
       makeBookingSemantic("一番高いのを予約してください。", [
@@ -177,8 +220,11 @@ describe("一番安い → cheapest-listing selection regression", () => {
 
   // ── 5. BookingAgent ordinal selection (parseOrdinal "last" fix) ──
   it("BookingAgent: ORDINAL 'last' picks the last cached listing", async () => {
-    cacheSearchResults("s-last", ROWS);
-    const { agent } = makeAgent();
+const sessionStore = new MemorySessionStore();
+
+saveSearchResults(sessionStore, "s-last", ROWS);
+
+const { agent, createBookingUseCase } = makeAgent(sessionStore);
 
     const res = await agent.execute(
       makeBookingSemantic("最後のを予約してください。", [
@@ -196,8 +242,11 @@ describe("一番安い → cheapest-listing selection regression", () => {
     const entities = new MessageRuleExtractor().extractEntities(
       "一番安いもんを注文してください。",
     );
-    cacheSearchResults("s-e2e", ROWS);
-    const { agent, createBookingUseCase } = makeAgent();
+const sessionStore = new MemorySessionStore();
+
+saveSearchResults(sessionStore, "s-e2e", ROWS);
+
+const { agent, createBookingUseCase } = makeAgent(sessionStore);
 
     const res = await agent.execute(
       makeBookingSemantic("一番安いもんを注文してください。", entities),

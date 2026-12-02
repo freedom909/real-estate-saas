@@ -20,55 +20,55 @@ const BOOKING_ACTION_RULES: {
   keywords: string[];
   action: AgentAction;
 }[] = [
-  // 1. 确定预约：必须是明确的确认/批准意图
-  {
-    keywords: [
-      "confirm booking",
-      "confirm reservation",
-      "予約を確定",
-      "予約を承認",
-    ],
-    action: AgentAction.CONFIRM_BOOKING,
-  },
+    // 1. 确定预约：必须是明确的确认/批准意图
+    {
+      keywords: [
+        "confirm booking",
+        "confirm reservation",
+        "予約を確定",
+        "予約を承認",
+      ],
+      action: AgentAction.CONFIRM_BOOKING,
+    },
 
-  // 2. 查询预约：不是确认预约
-  {
-    keywords: [
-      "get booking",
-      "get reservation",
-      "show booking",
-      "show reservation",
-      "予約を確認",
-      "予約確認",
-      "予約情報",
-      "予約状況",
-      "予約を見る",
-    ],
-    action: AgentAction.GET_BOOKING,
-  },
+    // 2. 查询预约：不是确认预约
+    {
+      keywords: [
+        "get booking",
+        "get reservation",
+        "show booking",
+        "show reservation",
+        "予約を確認",
+        "予約確認",
+        "予約情報",
+        "予約状況",
+        "予約を見る",
+      ],
+      action: AgentAction.GET_BOOKING,
+    },
 
-  // 3. 取消预约
-  {
-    keywords: [
-      "cancel booking",
-      "cancel reservation",
-      "予約をキャンセル",
-      "予約キャンセル",
-      "予約を取り消し",
-    ],
-    action: AgentAction.CANCEL_BOOKING,
-  },
+    // 3. 取消预约
+    {
+      keywords: [
+        "cancel booking",
+        "cancel reservation",
+        "予約をキャンセル",
+        "予約キャンセル",
+        "予約を取り消し",
+      ],
+      action: AgentAction.CANCEL_BOOKING,
+    },
 
-  // 4. 完成预约/入住相关操作
-  {
-    keywords: [
-      "complete booking",
-      "complete reservation",
-      "チェックイン",
-    ],
-    action: AgentAction.COMPLETE_BOOKING,
-  },
-];
+    // 4. 完成预约/入住相关操作
+    {
+      keywords: [
+        "complete booking",
+        "complete reservation",
+        "チェックイン",
+      ],
+      action: AgentAction.COMPLETE_BOOKING,
+    },
+  ];
 
 @injectable()
 export class IntentExtractor {
@@ -106,6 +106,34 @@ export class IntentExtractor {
 
     // ── BOOKING INTENTS ─────────────────────────────────────────────────────
 
+    // Explicit payment intent must be detected before booking creation rules.
+    const paymentPatterns = [
+      /\b(?:pay|make payment|make a payment|proceed to payment|complete payment)\b/i,
+      /お支払い/,
+      /支払いをしたい/,
+      /支払いたい/,
+      /支払ってください/,
+      /支払いをお願いします/,
+      /決済したい/,
+      /決済をお願いします/,
+      /決済してください/,
+
+      /払いたい/,
+      /払ってください/,
+      /払います/,
+      /支払います/,
+      /料金を払う/,
+      /料金を支払う/,
+    ];
+
+    if (paymentPatterns.some((pattern) => pattern.test(message))) {
+      return {
+        action: AgentAction.PROCESS_PAYMENT,
+        confidence: 0.98,
+        domain: AIDomain.BOOKING,
+      };
+    }
+
     // GET MY BOOKINGS (very specific)
     if (lower.includes("show my bookings") || lower.includes("my bookings") || lower.includes("自分の予約") || lower.includes("予約一覧")) {
       return { action: AgentAction.GET_MY_BOOKINGS, confidence: 0.99, domain: AIDomain.BOOKING };
@@ -119,77 +147,69 @@ export class IntentExtractor {
     }
 
     // CANCEL without "booking" keyword
-const cancelPatterns = [
-  /\bcancel\s+(?:my\s+)?(?:booking|reservation)\b/i,
-  /\bplease\s+cancel\b/i,
-  /予約をキャンセル/,
-  /予約のキャンセル/,
-  /予約を取り消/,
-];
+    const cancelPatterns = [
+      /\bcancel\s+(?:my\s+)?(?:booking|reservation)\b/i,
+      /\bplease\s+cancel\b/i,
+      /予約をキャンセル/,
+      /予約のキャンセル/,
+      /予約を取り消/,
+    ];
 
-if (cancelPatterns.some((pattern) => pattern.test(message))) {
-  return {
-    action: AgentAction.CANCEL_BOOKING,
-    confidence: 0.95,
-    domain: AIDomain.BOOKING,
-  };
-}
+    if (cancelPatterns.some((pattern) => pattern.test(message))) {
+      return {
+        action: AgentAction.CANCEL_BOOKING,
+        confidence: 0.95,
+        domain: AIDomain.BOOKING,
+      };
+    }
 
     // CREATE BOOKING
-// CREATE BOOKING
+    // CREATE BOOKING
 
-// CREATE BOOKING
-const createBookingPatterns = [
-  // Explicit Japanese booking requests
-  /予約してください/,
-  /予約をお願いします/,
-  /予約をお願い/,
-  /予約したい/,
-  /予約を取りたい/,
-  /予約を入れたい/,
-  /予約を申し込みたい/,
-  /宿泊を予約/,
+    // CREATE BOOKING
+    const createBookingPatterns = [
+      // Explicit Japanese booking requests
+      /予約してください/,
+      /予約をお願いします/,
+      /予約をお願い/,
+      /予約したい/,
+      /予約を取りたい/,
+      /予約を入れたい/,
+      /予約を申し込みたい/,
+      /宿泊を予約/,
 
-  // Natural Japanese requests
-  /ご注文(?:を)?(?:もらえませんか|いただけませんか|お願いできますか)/,
-  /予約(?:を)?(?:して)?(?:もらえませんか|いただけませんか)/,
-  /予約をお願いできますか/,
-  /予約できますか/,
+      // Natural Japanese requests
+      /ご注文(?:を)?(?:もらえませんか|いただけませんか|お願いできますか)/,
+      /予約(?:を)?(?:して)?(?:もらえませんか|いただけませんか)/,
+      /予約をお願いできますか/,
+      /予約できますか/,
 
-  // English
-  /\bbook\s+(?:this|a|the)\s+(?:listing|property|room)\b/i,
-  /\bbook\s+(?:it|this)\b/i,
-  /\bmake\s+a\s+reservation\b/i,
-  /\bI'd like to book\b/i,
-  /\bI want to book\b/i,
-  /\bplease book\b/i,
-];
-
-if (createBookingPatterns.some((pattern) => pattern.test(message))) {
-  return {
-    action: AgentAction.CREATE_BOOKING,
-    confidence: 0.95,
-    domain: AIDomain.BOOKING,
-  };
-}
+      // English
+      /\bbook\s+(?:this|a|the)\s+(?:listing|property|room)\b/i,
+      /\bbook\s+(?:it|this)\b/i,
+      /\bmake\s+a\s+reservation\b/i,
+      /\bI'd like to book\b/i,
+      /\bI want to book\b/i,
+      /\bplease book\b/i,
+    ];
 
 
-if (createBookingPatterns.some(pattern => pattern.test(message))) {
-  return {
-    action: AgentAction.CREATE_BOOKING,
-    confidence: 0.95,
-    domain: AIDomain.BOOKING,
-  };
-}
+    if (createBookingPatterns.some(pattern => pattern.test(message))) {
+      return {
+        action: AgentAction.CREATE_BOOKING,
+        confidence: 0.95,
+        domain: AIDomain.BOOKING,
+      };
+    }
 
     // ── LISTING SEARCH (broader, lower priority) ────────────────────────────
     if (lower.includes("search") || lower.includes("find") || lower.includes("show") ||
-        lower.includes("look") || lower.includes("list") ||
-        lower.includes("探") || lower.includes("検索") || lower.includes("探し") ||
-        lower.includes("表示") || lower.includes("一覧") || lower.includes("見つけて") ||
-        lower.includes("ご紹介") || lower.includes("お勧め") || lower.includes("おすすめ") ||
-        lower.includes("教えて") || lower.includes("見せて") || lower.includes("泊まりたい") ||
-        lower.includes("泊まり") || lower.includes("滞在")) {
+      lower.includes("look") || lower.includes("list") ||
+      lower.includes("探") || lower.includes("検索") || lower.includes("探し") ||
+      lower.includes("表示") || lower.includes("一覧") || lower.includes("見つけて") ||
+      lower.includes("ご紹介") || lower.includes("お勧め") || lower.includes("おすすめ") ||
+      lower.includes("教えて") || lower.includes("見せて") || lower.includes("泊まりたい") ||
+      lower.includes("泊まり") || lower.includes("滞在")) {
       return { action: AgentAction.SEARCH_LISTING, confidence: 0.80, domain: AIDomain.LISTING };
     }
 

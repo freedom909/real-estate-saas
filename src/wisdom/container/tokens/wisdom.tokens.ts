@@ -51,6 +51,7 @@ export const WISDOM_TOKENS = {
     listingAgent: Symbol.for("wisdom.listingAgent"),
     bookingAgent: Symbol.for("wisdom.bookingAgent"),
     generalAgent: Symbol.for("wisdom.generalAgent"),
+    paymentAgent: Symbol.for("wisdom.paymentAgent"),
   },
 
   referenceStage: Symbol.for("wisdom.referenceStage"),
@@ -74,6 +75,11 @@ export const WISDOM_TOKENS = {
 
   // Orchestration
   orchestrator: Symbol.for("wisdom.orchestrator"),
+
+  // Payment capabilities
+  capabilities: {
+    processPayment: Symbol.for("wisdom.processPaymentCapability"),
+  },
 
   // Application
   chatUseCase: Symbol.for("wisdom.chatUseCase"),

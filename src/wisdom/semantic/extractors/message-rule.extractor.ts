@@ -5,6 +5,7 @@
 //   detectAction(message, entities) → SemanticAction | null (what does the user want to do?)
 //   extract(message)          → SemanticContext | null       (orchestrator — calls above two)
 
+import "reflect-metadata";
 import { injectable } from "tsyringe";
 import {  SemanticContext } from "../semantic-context";
 import { EntityType } from "../../shared/enums/entity-type.enum";

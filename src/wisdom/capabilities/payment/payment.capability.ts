@@ -1,15 +1,17 @@
 import { delay, inject, injectable } from "tsyringe";
-import { CreatePaymentUseCase } from "@/core/payment/application/usecase/create-payment.usecase";
+
+import { CreatePaymentForBookingUseCase } from "@/core/payment/application/usecase/create-payment-for-booking.usecase";
 import { RefundPaymentUseCase } from "@/core/payment/application/usecase/refund-payment.usecase";
+import { TOKENS_PAYMENT } from "@/modules/tokens/payment.tokens";
 
 @injectable()
 export class ProcessPaymentCapability {
   constructor(
-    @inject(delay(() => CreatePaymentUseCase))
-    private createPaymentUseCase: CreatePaymentUseCase
+    @inject(TOKENS_PAYMENT.usecase.createPaymentForBookingUseCase)
+    private readonly createPaymentUseCase: CreatePaymentForBookingUseCase
   ) {}
 
-  async execute(input: any) {
+  async execute(input: { bookingId: string; customerId: string }) {
     return this.createPaymentUseCase.execute(input);
   }
 }

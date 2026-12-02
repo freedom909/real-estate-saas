@@ -23,7 +23,7 @@ import { BookingAgent } from "@/wisdom/agents/booking/booking.agent";
 import { SemanticContext } from "@/wisdom/semantic/semantic-context";
 import { AIDomain } from "@/wisdom/shared/enums/domain.enum";
 import { AgentAction } from "@/wisdom/shared/enums/action.enum";
-import { getCachedSearchResults, cacheSearchResults } from "@/wisdom/memory/search-results-cache";
+
 
 const LISTINGS = [
   { id: "listing-001", title: "Beautiful Flower Room", price: 12000, numOfCustomers: 2 },
@@ -91,9 +91,7 @@ describe("Search → cache → booking (ご注文) regression", () => {
     );
     const ctx = makeCtx("s-normalize", "ご注文もらえませんか？", []);
     ctx.resolvedSemantic = generalSemantic;
-
     await stage.execute(ctx);
-
     expect(ctx.resolvedSemantic.action.type).toBe(AgentAction.CREATE_BOOKING);
     expect(ctx.resolvedSemantic.domain).toBe(AIDomain.BOOKING);
   });
@@ -101,12 +99,12 @@ describe("Search → cache → booking (ご注文) regression", () => {
   // ── 3. ArtifactMemoryStage caches listings ──────────────────────
   it("search turn persists listings to the global cache", async () => {
     const updater = new BookingStateUpdater(sessionStore as any);
-    const stage = new ArtifactMemoryStage(updater as any);
+    const stage = new ArtifactMemoryStage(updater as any, sessionStore as any);
     const ctx = makeCtx("s-cache", "東京の部屋を検索", [makeSearchArtifact()]);
 
     await stage.execute(ctx);
 
-    expect(getCachedSearchResults("s-cache")).toHaveLength(2);
+    expect(sessionStore.get("s-cache")?.searchResults).toHaveLength(2);
     expect(ctx.request.context.resources.searchResults).toHaveLength(2);
 
     // session memory also holds them (factory injects them next turn)
@@ -116,67 +114,80 @@ describe("Search → cache → booking (ご注文) regression", () => {
 
   it("still caches listings even when bookingStateUpdater throws", async () => {
     const brokenUpdater = { apply: jest.fn().mockImplementation(() => { throw new Error("boom"); }) };
-    const stage = new ArtifactMemoryStage(brokenUpdater as any);
+    const stage = new ArtifactMemoryStage(brokenUpdater as any, sessionStore as any);
     const ctx = makeCtx("s-resilient", "東京の部屋を検索", [makeSearchArtifact()]);
 
     await expect(stage.execute(ctx)).resolves.toBeTruthy();
-    expect(getCachedSearchResults("s-resilient")).toHaveLength(2);
+    expect(sessionStore.get("s-resilient")?.searchResults).toHaveLength(2);
   });
 
 
 
   // ── 4. BookingAgent resolves listing from cache ─────────────────
 it("asks the user to select when multiple cached listings exist", async () => {
-    cacheSearchResults("s-book", LISTINGS);
+  const session = sessionStore.getOrCreate("s-book");
+session.searchResults = LISTINGS;
+sessionStore.set("s-book", session);
 
-    const createBookingUseCase = { execute: jest.fn() };
-    const unused = { execute: jest.fn() };
-    const agent = new BookingAgent(
-      unused as any, // cancel
-      createBookingUseCase as any, // create
-      unused as any, // get
-      unused as any, // confirm
-      unused as any, // complete
-      unused as any, // getForCustomer
-      sessionStore as any,
-    );
+  const createBookingUseCase = { execute: jest.fn() };
+  const unused = { execute: jest.fn() };
 
-    const semantic = new SemanticContext(
-      "ご注文もらえませんか？",
-      [],
-      { type: AgentAction.CREATE_BOOKING, confidence: 0.9 },
-      0.9,
-      AIDomain.BOOKING,
-      true,
-    );
-    const context = {
-      identity: { user: { id: "user-1" } },
-      runtime: { source: "web", sessionId: "s-book" },
-      resources: { searchResults: [] }, // empty → must fall back to global cache
-      trace: { correlationId: "t" },
-    } as any;
+  // Mock payment capability; this test does not execute payment.
+const processPaymentCapability = {
+  execute: jest.fn(),
+};
 
-    const res = await agent.execute(semantic, context);
 
-    // No listing picked from cache → tells user to search (cache empty)
-   
-expect(res.summary).toContain("どの宿泊施設を予約しますか？");
-
-// 不允许自动选择任何房源
-expect(res.artifacts ?? []).not.toContainEqual(
-  expect.objectContaining({
-    type: "LISTING_SELECTED",
-  }),
+const agent = new BookingAgent(
+  unused as any, // cancel
+  createBookingUseCase as any, // create
+  unused as any, // get
+  unused as any, // confirm
+  unused as any, // complete
+  unused as any, // getForCustomer
+  sessionStore as any, // session store
 );
 
-// 不允许在用户选择前创建预约
-expect(createBookingUseCase.execute).not.toHaveBeenCalled();
-    expect(createBookingUseCase.execute).not.toHaveBeenCalled();
-  });
+  const semantic = new SemanticContext(
+    "ご注文もらえませんか？",
+    [],
+    { type: AgentAction.CREATE_BOOKING, confidence: 0.9 },
+    0.9,
+    AIDomain.BOOKING,
+    true,
+  );
+
+  const context = {
+    identity: { user: { id: "user-1" } },
+    runtime: { source: "web", sessionId: "s-book" },
+    resources: { searchResults: [] },
+    trace: { correlationId: "t" },
+  } as any;
+
+  const res = await agent.execute(semantic, context);
+
+  expect(res.summary).toContain("どの宿泊施設を予約しますか？");
+
+  // 不允许自动选择任何房源
+  expect(res.artifacts ?? []).not.toContainEqual(
+    expect.objectContaining({
+      type: "LISTING_SELECTED",
+    }),
+  );
+
+  // 不允许在用户选择前创建预约
+  expect(createBookingUseCase.execute).not.toHaveBeenCalled();
+
+  // 本测试不是支付请求
+  expect(processPaymentCapability.execute).not.toHaveBeenCalled();
+});
 
   it("booking turn with empty cache asks the user which listing", async () => {
     const createBookingUseCase = { execute: jest.fn() };
     const unused = { execute: jest.fn() };
+      const processPaymentCapability = {
+    execute: jest.fn(),
+  };
     const agent = new BookingAgent(
       unused as any,
       createBookingUseCase as any,

@@ -75,6 +75,14 @@ import { CustomerExtractor } from "@/wisdom/semantic/extractors/customer.extract
 import { ReferenceResolver } from "@/wisdom/conversation/reference/reference.resolver";
 import { ListingReferenceResolver } from "@/wisdom/reference/IlistingReference-resolver";
 import { ConversationReferenceResolver } from "@/wisdom/conversation/conversationReferences.resolver";
+import { TOKENS_PAYMENT } from "@/modules/tokens/payment.tokens";
+import { PayPayClient } from "@/core/payment/infra/provider/paypay/paypay.client";
+import { VerifyPayPayPaymentUseCase } from "@/core/payment/application/usecase/verifyPayPayPayment.usecase";
+import { CreatePayPayPaymentUseCase } from "@/core/payment/application/usecase/create-paypay-payment.usecase";
+import { PayPayPaymentProvider } from "@/core/payment/infra/provider/paypay/paypay-payment.provider";
+import { CreatePaymentForBookingUseCase } from "@/core/payment/application/usecase/create-payment-for-booking.usecase";
+import { ProcessPaymentCapability } from "@/wisdom/capabilities/payment/payment.capability";
+import { PaymentAgent } from "@/wisdom/agents/payment/payment.agent";
 
 export function registerWisdom() {
   // Infrastructure — OpenAI adapter (used by LLMExtractor and as LLM provider)
@@ -129,6 +137,7 @@ export function registerWisdom() {
   container.register(WISDOM_TOKENS.agents.listingAgent, { useClass: ListingAgent });
   container.register(WISDOM_TOKENS.agents.bookingAgent, { useClass: BookingAgent });
   container.register(WISDOM_TOKENS.agents.generalAgent, { useClass: GeneralAgent });
+  container.register(WISDOM_TOKENS.agents.paymentAgent, { useClass: PaymentAgent });
 
   // Knowledge Plugins — each registered under the same token, injected as array
   container.register(KNOWLEDGE_PLUGIN_TOKEN, { useClass: PreferencePlugin });
@@ -166,6 +175,48 @@ export function registerWisdom() {
   // Orchestration
   container.register(WISDOM_TOKENS.orchestrator, { useClass: WisdomOrchestrator });
 
+  // Payment DI
+  if (!container.isRegistered(TOKENS_PAYMENT.provider.payPayClient)) {
+    container.registerSingleton(
+      TOKENS_PAYMENT.provider.payPayClient,
+      PayPayClient
+    );
+  }
+
+  if (!container.isRegistered(TOKENS_PAYMENT.usecase.verifyPayPayPaymentUseCase)) {
+    container.register(
+      TOKENS_PAYMENT.usecase.verifyPayPayPaymentUseCase,
+      { useClass: VerifyPayPayPaymentUseCase }
+    );
+  }
+
+  if (!container.isRegistered(TOKENS_PAYMENT.usecase.createPayPayPaymentUseCase)) {
+    container.register(
+      TOKENS_PAYMENT.usecase.createPayPayPaymentUseCase,
+      { useClass: CreatePayPayPaymentUseCase }
+    );
+  }
+
+  if (!container.isRegistered(TOKENS_PAYMENT.provider.paymentProvider)) {
+    container.register(
+      TOKENS_PAYMENT.provider.paymentProvider,
+      { useClass: PayPayPaymentProvider }
+    );
+  }
+
+  if (!container.isRegistered(TOKENS_PAYMENT.usecase.createPaymentForBookingUseCase)) {
+    container.register(
+      TOKENS_PAYMENT.usecase.createPaymentForBookingUseCase,
+      { useClass: CreatePaymentForBookingUseCase }
+    );
+  }
+
+  if (!container.isRegistered(WISDOM_TOKENS.capabilities.processPayment)) {
+    container.register(
+      WISDOM_TOKENS.capabilities.processPayment,
+      { useClass: ProcessPaymentCapability }
+    );
+  }
   // Application
   container.register(WISDOM_TOKENS.chatUseCase, { useClass: ChatUseCase });
 

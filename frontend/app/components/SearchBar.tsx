@@ -116,24 +116,61 @@ export default function SearchBar({ onResults }: SearchBarProps) {
     setIsSupported(supported);
   }, []);
 
-  const sendQuery = useCallback(
-    async (text: string) => {
-      if (!text.trim()) return;
-      setMicState("processing");
-      try {
-        const { data } = await chat({ variables: { message: text } });
-        if (data?.chat && onResults) {
-          onResults(data.chat);
-        }
-      } catch (err) {
-        console.error("Search failed:", err);
-      } finally {
-        setMicState("idle");
-      }
-    },
-    [chat, onResults]
-  );
+  // const sendQuery = useCallback(
+  //   async (text: string) => {
+  //     if (!text.trim()) return;
+  //     setMicState("processing");
+  //     try {
+  //       const { data } = await chat({ variables: { message: text } });
+  //       if (data?.chat && onResults) {
+  //         onResults(data.chat);
+  //       }
+  //     } catch (err) {
+  //       console.error("Search failed:", err);
+  //     } finally {
+  //       setMicState("idle");
+  //     }
+  //   },
+  //   [chat, onResults]
+  // );
 
+  const sendQuery = useCallback(
+  async (text: string) => {
+    const message = text.trim();
+
+    if (!message) {
+      console.warn("[SearchBar] Empty message");
+      return;
+    }
+
+    console.log("[SearchBar] Sending message:", message);
+
+    setMicState("processing");
+
+    try {
+      const result= await chat({
+        variables: {
+          message,
+        },
+      });
+
+      console.log("[SearchBar] GraphQL data:", result);
+      console.log("[SearchBar] GraphQL errors:", result.error);
+
+      if (result?.data?.chat) {
+        console.log("[SearchBar] Calling onResults:", result.data.chat);
+        onResults?.(result.data.chat);
+      } else {
+        console.error("[SearchBar] No chat response returned");
+      }
+    } catch (err) {
+      console.error("[SearchBar] GraphQL request failed:", err);
+    } finally {
+      setMicState("idle");
+    }
+  },
+  [chat, onResults]
+);
   const startListening = useCallback(() => {
     if (!isSupported) return;
 
@@ -207,11 +244,13 @@ export default function SearchBar({ onResults }: SearchBarProps) {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
-      handleSearch();
-    }
-  };
+const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+    e.preventDefault();
+    e.stopPropagation();
+    handleSearch();
+  }
+};
 
   useEffect(() => {
     return () => {
@@ -225,14 +264,14 @@ export default function SearchBar({ onResults }: SearchBarProps) {
     <div className="mx-auto mt-10 flex max-w-3xl items-center gap-4 rounded-2xl bg-white p-4 text-gray-900 shadow-2xl">
       <Search className="shrink-0 text-gray-500" size={24} />
 
-      <input
+      {/* <input
         type="text"
         placeholder={
           isListening
             ? "Listening..."
             : isProcessing
               ? "Processing..."
-              : "Where would you like to stay?"
+              : "東京のホテルを探してください"
         }
         className="flex-1 border-none text-lg outline-none"
         value={displayText}
@@ -242,7 +281,40 @@ export default function SearchBar({ onResults }: SearchBarProps) {
         }}
         onKeyDown={handleKeyDown}
         disabled={isProcessing || isListening}
-      />
+      /> */}
+
+    <input
+  type="text"
+  placeholder={
+    isListening
+      ? "Listening..."
+      : isProcessing
+        ? "Processing..."
+        : "東京のホテルを探してください"
+  }
+  className="min-w-0 flex-1 border-none text-lg outline-none"
+  value={displayText}
+  onChange={(e) => {
+    setQuery(e.target.value);
+    setInterimTranscript("");
+  }}
+  onKeyDown={handleKeyDown}
+  disabled={isProcessing || isListening}
+/>
+
+<button
+  type="button"
+  onClick={handleSearch}
+  disabled={!query.trim() || isProcessing || isListening}
+  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-sky-600 text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+  aria-label="Search"
+>
+  {isProcessing ? (
+    <Loader2 className="animate-spin" size={22} />
+  ) : (
+    <Search size={22} />
+  )}
+</button>
 
       {/* Mic Button with visual indicators */}
       <div className="relative shrink-0">

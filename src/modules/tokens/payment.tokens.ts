@@ -2,6 +2,8 @@
 export const TOKENS_PAYMENT = {
   provider: {
     payPayClient: Symbol.for("PayPayClient"),
+    paymentProvider: Symbol.for("IPaymentProvider"),
+    payPayPaymentProvider: Symbol.for("PayPayPaymentProvider"),
   },
 
   repos: {
@@ -11,6 +13,9 @@ export const TOKENS_PAYMENT = {
   usecase: {
     createPaymentUseCase:
       Symbol.for("CreatePaymentUseCase"),
+
+    createPaymentForBookingUseCase:
+      Symbol.for("CreatePaymentForBookingUseCase"),
 
     createPayPayPaymentUseCase:
       Symbol.for("CreatePayPayPaymentUseCase"),

@@ -1,5 +1,3 @@
-// src/wisdom/resolvers/aiRequest.factory.ts
-
 
 import crypto from "crypto";
 import { inject, injectable } from "tsyringe";
@@ -7,7 +5,6 @@ import { inject, injectable } from "tsyringe";
 import { AIRequest } from "../contracts/ai-context";
 import { WISDOM_TOKENS } from "../container/tokens/wisdom.tokens";
 import { MemorySessionStore } from "../memory/session/session-memory.store";
-import { MemoryContext } from "../memory/type/memory-context";
 
 @injectable()
 export class AIRequestFactory {
@@ -19,7 +16,7 @@ export class AIRequestFactory {
   create(
     source: "web" | "mobile" | "voice",
     payload: any,
-  ) {
+  ): AIRequest {
     switch (source) {
       case "web":
         return this.fromGraphQL(payload);
@@ -35,26 +32,34 @@ export class AIRequestFactory {
     }
   }
 
+  /**
+   * Resolve the session once and share the same session store
+   * across GraphQL, Mobile and Voice requests.
+   */
+  private getSession(payload: any) {
+    const requestedSessionId = payload.runtime?.session?.id;
+
+    const sessionId =
+      typeof requestedSessionId === "string" &&
+      requestedSessionId.trim().length > 0
+        ? requestedSessionId
+        : crypto.randomUUID();
+
+    const session = this.sessionStore.getOrCreate(sessionId);
+
+    return {
+      sessionId,
+      session,
+    };
+  }
+
   // ====================================================
   // GraphQL
   // ====================================================
 
   private fromGraphQL(payload: any): AIRequest {
     const user = payload.identity?.user;
-    const userId = user?.userId ?? "anonymous";
-
-    const sessionId =
-      payload.runtime?.session?.id || crypto.randomUUID();
-
-    const memoryContext: MemoryContext = {
-      userId,
-      sessionId,
-      session: {},
-    };
-
-    const session = this.sessionStore.getOrCreate(sessionId);
-
-    console.log("Loaded GraphQL session:", sessionId);
+    const { sessionId, session } = this.getSession(payload);
 
     return {
       message: payload.message,
@@ -80,8 +85,16 @@ export class AIRequestFactory {
 
         resources: {
           ...(payload.resources ?? {}),
-          searchResults: session?.searchResults ?? [],
-          bookingDraft: session?.bookingDraft ?? {},
+
+          searchResults:
+            payload.resources?.searchResults?.length
+              ? payload.resources.searchResults
+              : session.searchResults ?? [],
+
+          bookingDraft:
+            session.bookingDraft ??
+            payload.resources?.bookingDraft ??
+            {},
         },
 
         trace: {
@@ -97,20 +110,7 @@ export class AIRequestFactory {
 
   private fromMobile(payload: any): AIRequest {
     const user = payload.identity?.user;
-    const userId = user?.userId ?? "anonymous";
-
-    const sessionId =
-      payload.runtime?.session?.id || crypto.randomUUID();
-
-    const memoryContext: MemoryContext = {
-      userId,
-      sessionId,
-      session: {},
-    };
-
-    const session = this.sessionStore.getOrCreate(sessionId);
-
-    console.log("Loaded Mobile session:", sessionId);
+    const { sessionId, session } = this.getSession(payload);
 
     return {
       message: payload.message,
@@ -139,8 +139,16 @@ export class AIRequestFactory {
 
         resources: {
           ...(payload.resources ?? {}),
-          searchResults: session?.searchResults ?? [],
-          bookingDraft: session?.bookingDraft ?? {},
+
+          searchResults:
+            payload.resources?.searchResults?.length
+              ? payload.resources.searchResults
+              : session.searchResults ?? [],
+
+          bookingDraft:
+            session.bookingDraft ??
+            payload.resources?.bookingDraft ??
+            {},
         },
 
         trace: {
@@ -156,36 +164,23 @@ export class AIRequestFactory {
 
   private fromVoice(payload: any): AIRequest {
     const user = payload.identity?.user;
-    const userId = user?.userId ?? "anonymous";
-
-    const sessionId =
-      payload.runtime?.session?.id || crypto.randomUUID();
-
-    const memoryContext: MemoryContext = {
-      userId,
-      sessionId,
-      session: {},
-    };
-
-    const session = this.sessionStore.getOrCreate(sessionId);
-
-    console.log("Loaded Voice session:", sessionId);
+    const { sessionId, session } = this.getSession(payload);
 
     return {
       message: payload.transcript,
 
       context: {
-identity: {
-  user: user
-    ? {
-        id: user.userId,
-        email: user.email,
-        role: user.role,
-      }
-    : undefined,
+        identity: {
+          user: user
+            ? {
+                id: user.userId,
+                email: user.email,
+                role: user.role,
+              }
+            : undefined,
 
-  tenant: payload.identity?.tenant ?? null,
-},
+          tenant: payload.identity?.tenant ?? null,
+        },
 
         runtime: {
           source: "voice",
@@ -204,8 +199,16 @@ identity: {
 
         resources: {
           ...(payload.resources ?? {}),
-          searchResults: session?.searchResults ?? [],
-          bookingDraft: session?.bookingDraft ?? {},
+
+          searchResults:
+            payload.resources?.searchResults?.length
+              ? payload.resources.searchResults
+              : session.searchResults ?? [],
+
+          bookingDraft:
+            session.bookingDraft ??
+            payload.resources?.bookingDraft ??
+            {},
         },
 
         trace: {
