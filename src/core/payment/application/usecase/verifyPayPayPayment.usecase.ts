@@ -1,6 +1,7 @@
 //src/core/payment/application/usecase/verifyPayPayPayment.usecase.ts
 
 
+import { randomUUID } from "node:crypto";
 import { inject, injectable } from "tsyringe";
 
 import { TOKENS_PAYMENT } from "@/modules/tokens/payment.tokens";
@@ -16,6 +17,7 @@ import { ITransactionManager } from "@/core/shared/domain/transaction/i-transact
 import { IEventBus } from "@/shared/eventbus/IEventBus";
 
 import { PayPayClient } from "../../infra/provider/paypay/paypay.client";
+import { OutboxWriter } from "@/core/shared/infrastructure/outbox/outbox.writer";
 
 @injectable()
 export class VerifyPayPayPaymentUseCase {
@@ -31,6 +33,9 @@ export class VerifyPayPayPaymentUseCase {
 
     @inject(TOKENS_EVENT_BUS.eventBus)
     private eventBus: IEventBus,
+
+    @inject(TOKENS_SHARED.services.outboxWriter)
+    private outboxWriter: OutboxWriter,
   ) {}
 
   async execute(input: {
@@ -84,19 +89,17 @@ export class VerifyPayPayPaymentUseCase {
       return initialPayment.toJSON();
     }
 
-
-if (
-  !details.amount ||
-  !Number.isSafeInteger(details.amount.amount) ||
-  details.amount.amount <= 0 ||
-  details.amount.amount !== initialPayment.amount ||
-  details.amount.currency !== "JPY"
-) {
-  throw new Error(
-    "PayPay payment amount or currency mismatch",
-  );
-}
-
+    if (
+      !details.amount ||
+      !Number.isSafeInteger(details.amount.amount) ||
+      details.amount.amount <= 0 ||
+      details.amount.amount !== initialPayment.amount ||
+      details.amount.currency !== "JPY"
+    ) {
+      throw new Error(
+        "PayPay payment amount or currency mismatch",
+      );
+    }
 
     // 3. Lock and re-check local state before confirmation.
     const result = await this.transactionManager.run(
@@ -125,6 +128,7 @@ if (
           throw new Error("PayPay payment identity mismatch");
         }
 
+        // Idempotency: do not create another success event.
         if (payment.status === PaymentStatus.SUCCEEDED) {
           return {
             payment: payment.toJSON(),
@@ -142,6 +146,28 @@ if (
 
         await this.paymentRepository.save(payment);
 
+        // Payment and Outbox MUST commit or rollback together.
+        await this.outboxWriter.write({
+          eventId: randomUUID(),
+          aggregateType: "PAYMENT",
+          aggregateId: payment.id,
+          eventType: "PAYMENT_SUCCEEDED",
+          tenantId: payment.tenantId,
+          customerId: payment.customerId,
+          payload: {
+            paymentId: payment.id,
+            bookingId: payment.bookingId,
+            customerId: payment.customerId,
+            tenantId: payment.tenantId,
+            amount: payment.amount,
+            currency: "JPY",
+            paymentProvider: payment.paymentProvider,
+            transactionId: payment.transactionId,
+            status: payment.status,
+            completedAt: payment.completedAt,
+          },
+        });
+
         return {
           payment: payment.toJSON(),
           event: new PaymentConfirmedEvent(
@@ -157,6 +183,7 @@ if (
     );
 
     // 4. Publish only when this request performed the transition.
+    // This remains after the database transaction commits.
     if (result.event) {
       await this.eventBus.publish(result.event);
     }

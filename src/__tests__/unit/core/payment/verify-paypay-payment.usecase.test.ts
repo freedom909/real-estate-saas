@@ -18,7 +18,7 @@ describe("VerifyPayPayPaymentUseCase", () => {
   const tenantId = "tenant-test-001";
   const merchantPaymentId = "paypay-merchant-001";
   const amount = 15000;
-
+  let outboxWriter: any;
   let payment: Payment;
   let paymentRepository: any;
   let payPayClient: any;
@@ -79,11 +79,16 @@ describe("VerifyPayPayPaymentUseCase", () => {
       publish: jest.fn().mockResolvedValue(undefined),
     };
 
+    outboxWriter = {
+      write: jest.fn().mockResolvedValue(undefined),
+    };
+
     useCase = new VerifyPayPayPaymentUseCase(
       paymentRepository,
       payPayClient,
       transactionManager,
       eventBus,
+      outboxWriter,
     );
   });
 
@@ -109,10 +114,64 @@ describe("VerifyPayPayPaymentUseCase", () => {
     );
 
     expect(paymentRepository.save).toHaveBeenCalledWith(payment);
+    expect(outboxWriter.write).toHaveBeenCalledTimes(1);
 
+    expect(outboxWriter.write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aggregateType: "PAYMENT",
+        aggregateId: paymentId,
+        eventType: "PAYMENT_SUCCEEDED",
+        tenantId,
+        customerId,
+        payload: expect.objectContaining({
+          paymentId,
+          bookingId: "booking-test-001",
+          status: PaymentStatus.SUCCEEDED,
+          amount,
+          currency: "JPY",
+        }),
+      }),
+    );
     expect(eventBus.publish).toHaveBeenCalledTimes(1);
   });
 
+  it("should not write Outbox when payment is already SUCCEEDED", async () => {
+    payment = Payment.rehydrate({
+      ...payment.toJSON(),
+      status: PaymentStatus.SUCCEEDED,
+      completedAt: new Date(),
+    });
+
+    paymentRepository.findById.mockResolvedValue(payment);
+
+    const result = await useCase.execute({
+      paymentId,
+      customerId,
+      tenantId,
+    });
+
+    expect(result.status).toBe(PaymentStatus.SUCCEEDED);
+    expect(outboxWriter.write).not.toHaveBeenCalled();
+    expect(transactionManager.run).not.toHaveBeenCalled();
+    expect(eventBus.publish).not.toHaveBeenCalled();
+  });
+
+  it("should not publish EventBus when Outbox write fails", async () => {
+    outboxWriter.write.mockRejectedValue(
+      new Error("Injected Outbox failure"),
+    );
+
+    await expect(
+      useCase.execute({
+        paymentId,
+        customerId,
+        tenantId,
+      }),
+    ).rejects.toThrow("Injected Outbox failure");
+
+    expect(payment.status).toBe(PaymentStatus.SUCCEEDED);
+    expect(eventBus.publish).not.toHaveBeenCalled();
+  });
   it("should reject COMPLETED payment when PayPay does not return amount", async () => {
     payPayClient.getPaymentDetails.mockResolvedValue(
       createDetails({
