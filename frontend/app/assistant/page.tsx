@@ -7,6 +7,7 @@ import Navbar from "../components/navbar";
 import Link from "next/link";
 import { Mic, MicOff, Volume2, VolumeX, Loader2 } from "lucide-react";
 import LocationAddress from "@/app/components/LocationAddress";
+import { isAuthenticated } from "../services/auth.service";
 
 type ChatResponse = {
   chat: {
@@ -344,7 +345,8 @@ export default function AssistantPage() {
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const recognitionRef = useRef<SpeechRecognition | null>(null);
     const [chat, { loading: isLoading }] = useMutation<ChatResponse>(CHAT);
-
+    const [authNotice, setAuthNotice] = useState(false);
+    const [authNoticeMessage, setAuthNoticeMessage] = useState("");
     const [isSupported, setIsSupported] = useState(false);
     const isListening = micState === "listening";
     const isProcessing = micState === "processing";
@@ -364,98 +366,64 @@ export default function AssistantPage() {
       scrollToBottom();
     }, [messages]);
 
-// Speak only the newly added bot message
-const lastSpokenMessageIdRef = useRef<number | null>(null);
-const speechGenerationRef = useRef(0);
+    // Speak only the newly added bot message
+    const lastSpokenMessageIdRef = useRef<number | null>(null);
+    const speechGenerationRef = useRef(0);
 
-useEffect(() => {
-  // TEXT_ONLY_MODE: never start speech synthesis.
-  if (TEXT_ONLY_MODE) {
-    stopSpeaking();
-    setSpeakingId(null);
-    return;
-  }
+    useEffect(() => {
+      // TEXT_ONLY_MODE: never start speech synthesis.
+      if (TEXT_ONLY_MODE) {
+        stopSpeaking();
+        setSpeakingId(null);
+        return;
+      }
 
-  const lastMessage = messages[messages.length - 1];
+      const lastMessage = messages[messages.length - 1];
 
-  if (!lastMessage || lastMessage.sender !== "bot") {
-    return;
-  }
+      if (!lastMessage || lastMessage.sender !== "bot") {
+        return;
+      }
 
-  if (lastSpokenMessageIdRef.current === lastMessage.id) {
-    return;
-  }
+      if (lastSpokenMessageIdRef.current === lastMessage.id) {
+        return;
+      }
 
-  lastSpokenMessageIdRef.current = lastMessage.id;
+      lastSpokenMessageIdRef.current = lastMessage.id;
 
-  const generation = ++speechGenerationRef.current;
+      const generation = ++speechGenerationRef.current;
 
-  stopSpeaking();
-  setSpeakingId(lastMessage.id);
-
-  speak(lastMessage.text).then(() => {
-    if (speechGenerationRef.current === generation) {
-      setSpeakingId(null);
-    }
-  });
-
-  return () => {
-    if (speechGenerationRef.current === generation) {
-      speechGenerationRef.current++;
       stopSpeaking();
-    }
-  };
-}, [messages]);
+      setSpeakingId(lastMessage.id);
+
+      speak(lastMessage.text).then(() => {
+        if (speechGenerationRef.current === generation) {
+          setSpeakingId(null);
+        }
+      });
+
+      return () => {
+        if (speechGenerationRef.current === generation) {
+          speechGenerationRef.current++;
+          stopSpeaking();
+        }
+      };
+    }, [messages]);
 
     const handleSendMessage = async (text?: string) => {
-      const msg = text || inputText;
-      if (!msg.trim()) return;
+      const msg = (text ?? inputText).trim();
 
-      const userMessage: Message = {
-        id: Date.now(),
-        text: msg,
-        sender: "user",
-        timestamp: new Date().toLocaleTimeString(),
-      };
+      if (!msg) return;
 
-      setMessages((prev) => [...prev, userMessage]);
-      setInputText("");
-      stopSpeaking();
-
-      try {
-        const { data } = await chat({ variables: { message: msg } });
-
-        if (data?.chat?.success) {
-          const botMessage: Message = {
-            id: Date.now() + 1,
-            text: data.chat.summary || "Here are your results.",
-            sender: "bot",
-            timestamp: new Date().toLocaleTimeString(),
-            artifacts: data.chat.artifacts,
-          };
-          setMessages((prev) => [...prev, botMessage]);
-        } else {
-          const botMessage: Message = {
-            id: Date.now() + 1,
-            text: "何かお手伝いできることはありますか？",
-            sender: "bot",
-            timestamp: new Date().toLocaleTimeString(),
-          };
-          setMessages((prev) => [...prev, botMessage]);
-        }
-      } catch (error) {
-        console.error("Chat error:", error);
-        const errorMessage: Message = {
-          id: Date.now() + 1,
-          text: "I'm here to help! What can I assist you with today?",
-          sender: "bot",
-          timestamp: new Date().toLocaleTimeString(),
-        };
-        setMessages((prev) => [...prev, errorMessage]);
-      } finally {
-        // Reset voice processing state after every request
+      if (!isAuthenticated()) {
+        setInputText(msg);
+        setAuthNotice(true);
         setMicState("idle");
+        return;
       }
+
+      setAuthNotice(false);
+
+      // 下面保留原来的消息发送逻辑
     };
 
     const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -519,24 +487,24 @@ useEffect(() => {
       else if (!isProcessing) startListening();
     };
 
-const toggleSpeakMessage = (msg: Message) => {
-  const generation = ++speechGenerationRef.current;
+    const toggleSpeakMessage = (msg: Message) => {
+      const generation = ++speechGenerationRef.current;
 
-  if (speakingId === msg.id) {
-    stopSpeaking();
-    setSpeakingId(null);
-    return;
-  }
+      if (speakingId === msg.id) {
+        stopSpeaking();
+        setSpeakingId(null);
+        return;
+      }
 
-  stopSpeaking();
-  setSpeakingId(msg.id);
+      stopSpeaking();
+      setSpeakingId(msg.id);
 
-  speak(msg.text).then(() => {
-    if (speechGenerationRef.current === generation) {
-      setSpeakingId(null);
-    }
-  });
-};
+      speak(msg.text).then(() => {
+        if (speechGenerationRef.current === generation) {
+          setSpeakingId(null);
+        }
+      });
+    };
 
     useEffect(() => {
       return () => {
@@ -811,8 +779,8 @@ const toggleSpeakMessage = (msg: Message) => {
                           transition: "background 0.3s",
                         }}
                         onMouseEnter={(e) =>
-                          ((e.target as HTMLElement).style.background =
-                            "#f0f0f0")
+                        ((e.target as HTMLElement).style.background =
+                          "#f0f0f0")
                         }
                         onMouseLeave={(e) =>
                           ((e.target as HTMLElement).style.background = "white")

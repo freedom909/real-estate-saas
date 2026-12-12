@@ -1,0 +1,100 @@
+﻿diff --git a/src/gateway/auth/operationMap.ts b/src/gateway/auth/operationMap.ts
+index c6d059e9..a9aec307 100644
+--- a/src/gateway/auth/operationMap.ts
++++ b/src/gateway/auth/operationMap.ts
+@@ -1,4 +1,5 @@
+ import { Role } from "@/core/shared/domain/role";
++import { DocumentNode, getOperationAST, Kind, SelectionSetNode } from "graphql";
+ 
+ export interface OperationAuthRequirement {
+   /** If true, user must be authenticated */
+@@ -104,3 +105,89 @@ const AUTH_MAP: Record<string, OperationAuthRequirement> = {
+ export function getOperationAuth(operationName: string): OperationAuthRequirement | null {
+   return AUTH_MAP[operationName] ?? null;
+ }
++
++
++export interface OperationAuthMatch {
++  fieldName: string;
++  requirement: OperationAuthRequirement;
++}
++
++/**
++ * Resolve authentication requirements using actual GraphQL root fields.
++ *
++ * GraphQL operation names (e.g. ConfirmBooking) are different from
++ * root field names (e.g. confirmBooking).
++ *
++ * Only root-level fields are inspected. Nested fields are ignored.
++ */
++export function getOperationAuthRequirements(
++  document: DocumentNode,
++  operationName?: string | null
++): OperationAuthMatch[] {
++  const operation = getOperationAST(document, operationName ?? undefined);
++
++  if (!operation) {
++    throw new Error(
++      "Unable to resolve GraphQL operation from the supplied document"
++    );
++  }
++
++  const fragmentMap = new Map(
++    document.definitions
++      .filter(
++        (definition) => definition.kind === Kind.FRAGMENT_DEFINITION
++      )
++      .map((fragment) => [fragment.name.value, fragment])
++  );
++
++  const fieldNames: string[] = [];
++  const visitedFragments = new Set<string>();
++
++  const collectRootFields = (
++    selectionSet: SelectionSetNode
++  ): void => {
++    for (const selection of selectionSet.selections) {
++      if (selection.kind === Kind.FIELD) {
++        // Use the actual schema field name, not the alias.
++        fieldNames.push(selection.name.value);
++        continue;
++      }
++
++      if (selection.kind === Kind.INLINE_FRAGMENT) {
++        collectRootFields(selection.selectionSet);
++        continue;
++      }
++
++      if (selection.kind === Kind.FRAGMENT_SPREAD) {
++        const fragmentName = selection.name.value;
++
++        // Prevent repeated traversal and fragment cycles.
++        if (visitedFragments.has(fragmentName)) {
++          continue;
++        }
++
++        visitedFragments.add(fragmentName);
++
++        const fragment = fragmentMap.get(fragmentName);
++
++        if (fragment) {
++          collectRootFields(fragment.selectionSet);
++        }
++      }
++    }
++  };
++
++  collectRootFields(operation.selectionSet);
++
++return fieldNames.flatMap((fieldName) => {
++  const requirement = getOperationAuth(fieldName);
++
++  // Unknown fields and explicitly public fields do not require Gateway auth.
++  if (!requirement || !requirement.authenticated) {
++    return [];
++  }
++
++  return [{ fieldName, requirement }];
++});
++}
++

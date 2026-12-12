@@ -1,15 +1,40 @@
 import { container } from "tsyringe";
+import { GraphQLError } from "graphql";
+
 import { SpeechRecognizer } from "./domain/services/speech.recognizer";
 import { SpeechSynthesizer } from "./domain/services/speech.synthesizer";
 import { ChatUseCase } from "../wisdom/application/usecases/chat.use-case";
 import { AIRequestFactory } from "../wisdom/resolvers/aiRequest.factory";
 import { WISDOM_TOKENS } from "../wisdom/container/tokens/wisdom.tokens";
 
+import { AuthGuard } from "@/subgraphs/auth/guards/auth.guard";
+import { UnauthorizedError } from "@/infrastructure/utils/errors";
+
+async function requireAuthenticatedUser(context: any) {
+  try {
+    const authGuard = container.resolve(AuthGuard);
+    return await authGuard.validate(context.req);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      throw new GraphQLError("Authentication required", {
+        extensions: {
+          code: "UNAUTHENTICATED",
+        },
+      });
+    }
+
+    throw error;
+  }
+}
+
 export const voiceResolvers = {
   Mutation: {
-    textToSpeech: async (_, { input }) => {
+    textToSpeech: async (_, { input }, context) => {
+      await requireAuthenticatedUser(context);
+
       try {
         const synthesizer = container.resolve(SpeechSynthesizer);
+
         const audioBuffer = await synthesizer.synthesize(
           input.text,
           input.language || "ja",
@@ -23,6 +48,7 @@ export const voiceResolvers = {
         };
       } catch (error) {
         console.error("❌ TEXT_TO_SPEECH ERROR:", error);
+
         return {
           success: false,
           audio: null,
@@ -31,10 +57,13 @@ export const voiceResolvers = {
       }
     },
 
-    speechToText: async (_, { input }) => {
+    speechToText: async (_, { input }, context) => {
+      await requireAuthenticatedUser(context);
+
       try {
         const recognizer = container.resolve(SpeechRecognizer);
         const audioBuffer = Buffer.from(input.audio, "base64");
+
         const text = await recognizer.recognize(
           audioBuffer,
           input.language || "ja"
@@ -47,6 +76,7 @@ export const voiceResolvers = {
         };
       } catch (error) {
         console.error("❌ SPEECH_TO_TEXT ERROR:", error);
+
         return {
           success: false,
           audio: null,
@@ -56,28 +86,39 @@ export const voiceResolvers = {
     },
 
     voiceChat: async (_, { input }, context) => {
+      const user = await requireAuthenticatedUser(context);
+
       try {
         const recognizer = container.resolve(SpeechRecognizer);
         const synthesizer = container.resolve(SpeechSynthesizer);
 
         const audioBuffer = Buffer.from(input.audio, "base64");
+
         const transcript = await recognizer.recognize(
           audioBuffer,
           input.language || "ja"
         );
 
         const factory = container.resolve(AIRequestFactory);
+
         const aiRequest = factory.create("voice", {
           transcript,
           identity: {
-            user: context.user,
-            tenant: context.tenant,
+            user: {
+              userId: user.userId,
+              sessionId: user.sessionId,
+              email: user.email,
+              globalRole: user.role,
+            },
+            tenant: user.activeTenantId ?? null,
           },
           runtime: {
             locale: input.language || "ja",
-            timezone: context.timezone,
+            timezone:
+              context.timezone ??
+              Intl.DateTimeFormat().resolvedOptions().timeZone,
             session: {
-              id: context.user?.sessionId,
+              id: user.sessionId,
             },
           },
           resources: {},
@@ -86,6 +127,7 @@ export const voiceResolvers = {
         const chatUseCase = container.resolve<ChatUseCase>(
           WISDOM_TOKENS.chatUseCase
         );
+
         const result = await chatUseCase.execute(aiRequest);
 
         const responseAudio = await synthesizer.synthesize(
@@ -102,6 +144,7 @@ export const voiceResolvers = {
         };
       } catch (error) {
         console.error("❌ VOICE_CHAT ERROR:", error);
+
         return {
           success: false,
           transcript: null,

@@ -10,7 +10,6 @@ export function verifyInternalServiceRequest(
   res: Response,
   next: NextFunction,
 ): void {
-    console.log("========== CALENDAR INTERNAL AUTH HIT ==========");
 
   const expectedToken = process.env.INTERNAL_SERVICE_TOKEN;
   const providedToken = req.get("x-service-token");

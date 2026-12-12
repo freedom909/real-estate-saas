@@ -1,11 +1,76 @@
-// src/auth.service.ts
+//frontend/app/services/auth.service.ts
 
 import { client } from "../lib/apolloClient";
-import { gql } from "@apollo/client/core";
-import { OAUTH_LOGIN, REFRESH_TOKEN, LOGOUT } from "../graphql/auth/auth.mutations";
+import {
+  OAUTH_LOGIN,
+  REFRESH_TOKEN,
+  LOGOUT,
+} from "../graphql/auth/auth.mutations";
 import { AuthPayload, useAuthStore } from "../store/auth.store";
 
+// ── Cookie Synchronization ────────────────────────────────────
+
+async function syncAuthCookies(
+  accessToken: string,
+  refreshToken: string
+): Promise<void> {
+  if (typeof window === "undefined") {
+    throw new Error("Auth cookies can only be synchronized in the browser");
+  }
+
+  const response = await fetch("/api/auth/session", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      accessToken,
+      refreshToken,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Auth cookie synchronization failed (${response.status})`);
+  }
+}
+
+async function clearAuthCookies(): Promise<void> {
+  if (typeof window === "undefined") {
+    throw new Error("Auth cookies can only be cleared in the browser");
+  }
+
+  const response = await fetch("/api/auth/session", {
+    method: "DELETE",
+    credentials: "same-origin",
+  });
+
+  if (!response.ok) {
+    throw new Error(`Auth cookie cleanup failed (${response.status})`);
+  }
+}
+
+function clearLocalAuth(): void {
+  useAuthStore.getState().logout();
+}
+
+async function safelyClearAuthCookies(): Promise<void> {
+  try {
+    await clearAuthCookies();
+  } catch {
+    console.error("Auth cookie cleanup could not be confirmed");
+
+    // Best-effort fallback for host-only cookies.
+    // This cannot remove cookies scoped to .minshuku.info.
+    if (typeof document !== "undefined") {
+      document.cookie = "accessToken=; path=/; max-age=0";
+      document.cookie = "refreshToken=; path=/; max-age=0";
+    }
+  }
+}
+
 // ── OAuth Login ───────────────────────────────────────────────
+
 export interface OAuthCredentialInput {
   code?: string;
   accessToken?: string;
@@ -16,44 +81,43 @@ export async function oauthLogin(
   provider: string,
   credential: OAuthCredentialInput
 ): Promise<AuthPayload> {
-  console.log("[oauth] CALL oauthLogin:", {
-    provider,
-    hasIdToken: !!credential.idToken,
-    hasCode: !!credential.code,
-    hasAccessToken: !!credential.accessToken,
-  });
-
   try {
-    console.log("[oauth] BEFORE client.mutate");
-
-    const { data } = await client.mutate<{ oauthLogin: AuthPayload }>({
+    const { data } = await client.mutate<{
+      oauthLogin: AuthPayload;
+    }>({
       mutation: OAUTH_LOGIN,
       variables: { provider, credential },
     });
 
-    console.log("[oauth] AFTER client.mutate:", data);
+    const authPayload = data?.oauthLogin;
 
-    const authPayload = data!.oauthLogin;
-
-    console.log("[oauth] BEFORE setAuth:", {
-      hasAccessToken: !!authPayload?.accessToken,
-      hasRefreshToken: !!authPayload?.refreshToken,
-      user: authPayload?.user,
-    });
+    if (
+      !authPayload?.accessToken ||
+      !authPayload?.refreshToken ||
+      !authPayload?.user
+    ) {
+      throw new Error("OAuth login returned an incomplete authentication payload");
+    }
 
     useAuthStore.getState().setAuth(authPayload);
 
-    const state = useAuthStore.getState();
+    try {
+      await syncAuthCookies(
+        authPayload.accessToken,
+        authPayload.refreshToken
+      );
+    } catch {
+      clearLocalAuth();
+      await safelyClearAuthCookies();
 
-    console.log("[oauth] AFTER setAuth:", {
-      hasAccessToken: !!state.accessToken,
-      hasRefreshToken: !!state.refreshToken,
-      user: state.user,
-    });
+      throw new Error(
+        "Login succeeded, but browser authentication cookies could not be synchronized"
+      );
+    }
 
     return authPayload;
   } catch (error) {
-    console.error("🔥 [oauth] client.mutate FAILED:", error);
+    console.error("OAuth login failed");
     throw error;
   }
 }
@@ -61,116 +125,153 @@ export async function oauthLogin(
 // ── Token Refresh ─────────────────────────────────────────────
 
 export async function refreshToken(): Promise<boolean> {
-  const currentRefreshToken = useAuthStore.getState().refreshToken;
+  const currentState = useAuthStore.getState();
+  const currentRefreshToken = currentState.refreshToken;
+  const currentUser = currentState.user;
 
-  if (!currentRefreshToken) {
-    console.warn("No refresh token available");
+  if (!currentRefreshToken || !currentUser) {
+    await safelyClearAuthCookies();
+    clearLocalAuth();
     return false;
   }
 
   try {
     const { data } = await client.mutate<{
-      refreshToken: { accessToken: string; refreshToken: string };
+      refreshToken: {
+        accessToken: string;
+        refreshToken: string;
+      };
     }>({
       mutation: REFRESH_TOKEN,
-      variables: { refreshToken: currentRefreshToken },
+      variables: {
+        refreshToken: currentRefreshToken,
+      },
     });
 
-    if (data?.refreshToken) {
-      useAuthStore.getState().setAuth({
-        accessToken: data.refreshToken.accessToken,
-        refreshToken: data.refreshToken.refreshToken,
-        user: useAuthStore.getState().user!,
-      });
-      return true;
+    const refreshed = data?.refreshToken;
+
+    if (!refreshed?.accessToken || !refreshed?.refreshToken) {
+      throw new Error("Refresh returned an incomplete token payload");
     }
 
-    return false;
-  } catch (err) {
-    console.error("Token refresh failed:", err);
-    // Refresh failed — force logout
-    useAuthStore.getState().logout();
+    useAuthStore.getState().setAuth({
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+      user: currentUser,
+    });
+
+    await syncAuthCookies(
+      refreshed.accessToken,
+      refreshed.refreshToken
+    );
+
+    return true;
+  } catch {
+    console.error("Token refresh failed");
+
+    await safelyClearAuthCookies();
+    clearLocalAuth();
+
     return false;
   }
 }
 
 // ── Auto-refresh interceptor ──────────────────────────────────
-// Call this once on app load. It checks if the access token is
-// about to expire and refreshes it proactively.
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function scheduleTokenRefresh() {
-  // Clear any existing timer
   if (refreshTimer) {
     clearTimeout(refreshTimer);
   }
 
   const accessToken = useAuthStore.getState().accessToken;
+
   if (!accessToken) return;
 
   try {
-    // Decode JWT to get expiry (without verification — just for scheduling)
     const payload = JSON.parse(atob(accessToken.split(".")[1]));
-    const expiresAt = payload.exp * 1000; // Convert to ms
+    const expiresAt = payload.exp * 1000;
     const now = Date.now();
-    const refreshBuffer = 5 * 60 * 1000; // Refresh 5 minutes before expiry
+    const refreshBuffer = 5 * 60 * 1000;
 
     const delay = expiresAt - now - refreshBuffer;
 
     if (delay <= 0) {
-      // Token already expired or about to — refresh now
-      refreshToken();
+      void refreshToken();
       return;
     }
 
     refreshTimer = setTimeout(async () => {
       const success = await refreshToken();
+
       if (success) {
-        // Schedule next refresh
         scheduleTokenRefresh();
       }
     }, delay);
 
-    console.log(`Token refresh scheduled in ${Math.round(delay / 1000)}s`);
-  } catch (err) {
-    console.error("Failed to schedule token refresh:", err);
+    console.log(
+      `Token refresh scheduled in ${Math.round(delay / 1000)}s`
+    );
+  } catch {
+    console.error("Failed to schedule token refresh");
   }
 }
 
 // ── Logout ────────────────────────────────────────────────────
 
 export async function logout(): Promise<void> {
-  // Clear refresh timer
   if (refreshTimer) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
   }
 
-  // Clear Apollo client cache
-  await client.clearStore();
+  let serverLogoutConfirmed = false;
 
-  // Clear local auth state
-  useAuthStore.getState().logout();
+  // IMPORTANT:
+  // Call the backend before clearing Zustand/localStorage.
+  // Apollo authLink reads the access token from localStorage.
+  try {
+    const { data } = await client.mutate<{
+      logout: boolean;
+    }>({
+      mutation: LOGOUT,
+    });
 
-  // Clear cookies (for the redirect flow)
-  document.cookie = "accessToken=; path=/; max-age=0";
-  document.cookie = "refreshToken=; path=/; max-age=0";
-  document.cookie = "userName=; path=/; max-age=0";
+    serverLogoutConfirmed = data?.logout === true;
+  } catch {
+    console.error("Server logout could not be confirmed");
+  }
 
-  // Redirect to home
-  window.location.href = "/";
+  if (!serverLogoutConfirmed) {
+    console.error("The server-side session may still be active");
+  }
+
+  await safelyClearAuthCookies();
+
+  clearLocalAuth();
+
+  try {
+    await client.clearStore();
+  } catch {
+    console.error("Apollo cache cleanup failed");
+  }
+
+  if (typeof window !== "undefined") {
+    window.location.href = "/";
+  }
 }
 
-// ── Get current user ──────────────────────────────────────────
+// ── Get Current User ──────────────────────────────────────────
 
 export function getCurrentUser() {
   return useAuthStore.getState().user;
 }
 
-// ── Check if authenticated ────────────────────────────────────
+// ── Check Authentication ──────────────────────────────────────
 
 export function isAuthenticated(): boolean {
   const { accessToken, user } = useAuthStore.getState();
+
   return !!accessToken && !!user;
 }

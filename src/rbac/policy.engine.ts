@@ -142,11 +142,8 @@ export default class PolicyEngine implements IPolicyEngine {
         if (!ctx.user) return false;
         // Admin+ can confirm anything
         if (hasMinRole(ctx.user.role, Role.ADMIN)) return true;
-        // The listing owner can confirm bookings on their listing.
-        // Do NOT gate on global role — a host's globalRole may be CUSTOMER
-        // (host identity lives in tenant memberships), and the resolveOwnerId
-        // callback already returns the LISTING OWNER's id.
-        return ctx.user.id === ctx.resourceOwnerId;
+          // Only the customer who owns the booking can confirm it.
+         return ctx.user.id === ctx.resourceOwnerId;
       },
 
       [`${Action.CHECK_IN}_${Resource.BOOKING}`]: (ctx) => {

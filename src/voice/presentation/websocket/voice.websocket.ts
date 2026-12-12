@@ -8,15 +8,13 @@ import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
 
 import { container } from "tsyringe";
-
 import { SpeechRecognizer } from "../../domain/services/speech.recognizer";
 import { SpeechSynthesizer } from "../../domain/services/speech.synthesizer";
 
 import { ChatUseCase } from "../../../wisdom/application/usecases/chat.use-case";
 import { AIRequestFactory } from "../../../wisdom/resolvers/aiRequest.factory";
 import { WISDOM_TOKENS } from "../../../wisdom/container/tokens/wisdom.tokens";
-
-import getUserFromToken from "@/infrastructure/auth/getUserFromToken";
+import { AuthGuard } from "@/subgraphs/auth/guards/auth.guard";
 
 interface VoiceMessage {
   type: "audio" | "text" | "config";
@@ -51,7 +49,6 @@ function getCookie(
     const separator = item.indexOf("=");
 
     if (separator < 0) continue;
-
     const key = item.slice(0, separator).trim();
 
     if (key === name) {
@@ -85,30 +82,29 @@ function rejectUpgrade(
 async function authenticateUpgrade(
   request: IncomingMessage,
 ): Promise<AuthenticatedVoiceUser | null> {
-  const token = getCookie(request.headers.cookie, "accessToken");
+  const token = getCookie(
+    request.headers.cookie,
+    "accessToken",
+  );
 
-  if (!token) return null;
-
-  // Reuse the existing JWT verification logic.
-  const decoded = await getUserFromToken({
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!decoded?.userId || !decoded?.sessionId) {
+  if (!token) {
     return null;
   }
 
+  const authGuard = container.resolve(AuthGuard);
+
+const authenticated =
+  await authGuard.validateAuthorizationHeader(
+    `Bearer ${token}`,
+  );
+
   return {
-    userId: String(decoded.userId),
-    sessionId: String(decoded.sessionId),
-    tenantId: decoded.tenantId
-      ? String(decoded.tenantId)
-      : null,
-    email: decoded.email,
-    role: decoded.role,
-    type: decoded.type,
+    userId: authenticated.userId,
+    sessionId: authenticated.sessionId,
+    tenantId: authenticated.activeTenantId??null,
+    email: authenticated.email,
+    role: authenticated.role,
+    type: "access",
   };
 }
 

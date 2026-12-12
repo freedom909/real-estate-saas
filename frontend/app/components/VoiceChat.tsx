@@ -1,251 +1,135 @@
+
 "use client";
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import { Mic, MicOff, Send, Loader2 } from "lucide-react";
 
-type VoiceChatState = "idle" | "connecting" | "recording" | "processing" | "speaking";
+import { useVoiceChat } from "../hooks/useVoiceChat";
+import { isAuthenticated } from "../services/auth.service";
 
-interface VoiceChatMessage {
-  type: "transcript" | "response" | "processing" | "error";
-  text?: string;
-  step?: string;
+interface VoiceChatProps {
+  loginHref?: string;
+  language?: string;
 }
 
-export default function VoiceChat() {
-  const [state, setState] = useState<VoiceChatState>("idle");
-  const [transcript, setTranscript] = useState<string>("");
-  const [response, setResponse] = useState<string>("");
-  const [error, setError] = useState<string | null>(null);
-  const [language, setLanguage] = useState<string>("ja");
+export default function VoiceChat({
+  loginHref,
+  language = "ja",
+}: VoiceChatProps) {
+  const {
+    state,
+    currentTranscript,
+    currentResponse,
+    error,
+    connect,
+    startRecording,
+    stopRecording,
+    sendText,
+    clearError,
+  } = useVoiceChat({ language });
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [authNotice, setAuthNotice] = useState(false);
+  const [inputText, setInputText] = useState("");
 
-  // WebSocket接続
-  const connectWebSocket = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) return;
-
-    setState("connecting");
-    const ws = new WebSocket("ws://localhost:4300/ws/voice");
-
-    ws.onopen = () => {
-      console.log("WebSocket connected");
-      ws.send(
-        JSON.stringify({
-          type: "config",
-          language,
-          voice: "Shimmer",
-        })
-      );
-      setState("idle");
-    };
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof Blob) {
-        // 音声データ受信
-        playAudioResponse(event.data);
-      } else {
-        // テキストメッセージ
-        const msg: VoiceChatMessage = JSON.parse(event.data);
-        handleWebSocketMessage(msg);
-      }
-    };
-
-    ws.onerror = (error) => {
-      console.error("WebSocket error:", error);
-      setError("WebSocket接続エラー");
-      setState("idle");
-    };
-
-    ws.onclose = () => {
-      console.log("WebSocket disconnected");
-      wsRef.current = null;
-    };
-
-    wsRef.current = ws;
-  }, [language]);
-
-  // メッセージ処理
-  const handleWebSocketMessage = (msg: VoiceChatMessage) => {
-    switch (msg.type) {
-      case "transcript":
-        setTranscript(msg.text || "");
-        setState("processing");
-        break;
-      case "response":
-        setResponse(msg.text || "");
-        setState("speaking");
-        break;
-      case "processing":
-        setState("processing");
-        break;
-      case "error":
-        setError(msg.text || "エラーが発生しました");
-        setState("idle");
-        break;
+  const requireLogin = (): boolean => {
+    if (isAuthenticated()) {
+      setAuthNotice(false);
+      return true;
     }
+
+    setAuthNotice(true);
+    return false;
   };
 
-  // 音声録音開始
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: "audio/webm;codecs=opus",
-      });
-
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, {
-          type: "audio/webm",
-        });
-        await sendAudioToWebSocket(audioBlob);
-      };
-
-      mediaRecorder.start();
-      setState("recording");
-      setTranscript("");
-      setResponse("");
-      setError(null);
-    } catch (err) {
-      console.error("Microphone access error:", err);
-      setError("マイクへのアクセスが拒否されました");
-    }
-  };
-
-  // 音声録音停止
-  const stopRecording = () => {
-    if (mediaRecorderRef.current?.state === "recording") {
-      mediaRecorderRef.current.stop();
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-  };
-
-  // WebSocketで音声を送信
-  const sendAudioToWebSocket = async (audioBlob: Blob) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setError("WebSocket未接続");
-      setState("idle");
-      return;
-    }
-
-    setState("processing");
-
-    // 音声データ送信
-    const arrayBuffer = await audioBlob.arrayBuffer();
-    wsRef.current.send(arrayBuffer);
-
-    // 処理開始のシグナル送信
-    wsRef.current.send(JSON.stringify({ type: "audio" }));
-  };
-
-  // 音声レスポンスの再生
-  const playAudioResponse = async (audioBlob: Blob) => {
-    try {
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const audio = new Audio(audioUrl);
-
-      audio.onended = () => {
-        setState("idle");
-        URL.revokeObjectURL(audioUrl);
-      };
-
-      await audio.play();
-    } catch (err) {
-      console.error("Audio playback error:", err);
-      setState("idle");
-    }
-  };
-
-  // テキスト入力でのチャット
-  const sendTextMessage = (text: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      connectWebSocket();
-      return;
-    }
-
-    setTranscript(text);
-    setState("processing");
-
-    wsRef.current.send(
-      JSON.stringify({
-        type: "text",
-        data: text,
-      })
-    );
-  };
-
-  // クリーンアップ
-  useEffect(() => {
-    return () => {
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-      }
-    };
-  }, []);
-
-  // マイクボタンのクリック
-  const handleMicClick = () => {
+  const handleMicClick = async () => {
     if (state === "recording") {
       stopRecording();
-    } else if (state === "idle" || state === "speaking") {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        connectWebSocket();
-      }
-      startRecording();
+      return;
+    }
+
+    if (state === "connecting" || state === "processing") {
+      return;
+    }
+
+    if (!requireLogin()) {
+      return;
+    }
+
+    try {
+      await connect();
+      await startRecording();
+    } catch {
+      // Connection errors are displayed by useVoiceChat.
     }
   };
 
+  const handleSendText = () => {
+    const message = inputText.trim();
+
+    if (!message) return;
+
+    if (!requireLogin()) {
+      return;
+    }
+
+    sendText(message);
+    setInputText("");
+  };
+
+  const isBusy = state === "connecting" || state === "processing";
+
   return (
-    <div className="mx-auto max-w-2xl p-4">
+    <div className="mx-auto w-full max-w-2xl p-4">
       <div className="rounded-2xl bg-white p-6 shadow-lg">
-        <h2 className="mb-4 text-xl font-bold text-gray-800">音声チャット</h2>
+        <h2 className="mb-4 text-xl font-bold text-gray-800">
+          音声チャット
+        </h2>
 
-        {/* 言語選択 */}
-        <div className="mb-4">
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        {/* Login notice */}
+        {authNotice && (
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4"
           >
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
-            <option value="zh">中文</option>
-          </select>
-        </div>
+            <h3 className="font-bold text-amber-900">
+              ログインが必要です
+            </h3>
 
-        {/* マイクボタン */}
-        <div className="mb-6 flex justify-center">
+            <p className="mt-2 text-sm leading-6 text-amber-800">
+              ホテル・旅館の検索やAIアシスタントをご利用いただくには、
+              ログインが必要です。ログイン後、もう一度送信してください。
+            </p>
+
+            {loginHref && (
+              <Link
+                href={loginHref}
+                className="mt-3 inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                ログイン / 新規登録
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* Microphone */}
+        <div className="mb-5 flex justify-center">
           <button
+            type="button"
             onClick={handleMicClick}
-            disabled={state === "connecting" || state === "processing"}
-            className={`rounded-full p-6 transition-all ${
+            disabled={isBusy}
+            aria-label={
+              state === "recording" ? "録音停止" : "音声入力"
+            }
+            className={`rounded-full p-6 text-white transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
               state === "recording"
-                ? "bg-red-500 text-white animate-pulse"
+                ? "animate-pulse bg-red-500"
                 : state === "processing"
-                ? "bg-yellow-500 text-white"
-                : "bg-blue-500 text-white hover:bg-blue-600"
-            } disabled:opacity-50`}
+                  ? "bg-yellow-500"
+                  : "bg-blue-600 hover:bg-blue-700"
+            }`}
           >
-            {state === "connecting" || state === "processing" ? (
+            {isBusy ? (
               <Loader2 size={32} className="animate-spin" />
             ) : state === "recording" ? (
               <MicOff size={32} />
@@ -255,7 +139,7 @@ export default function VoiceChat() {
           </button>
         </div>
 
-        {/* ステータス表示 */}
+        {/* Status */}
         <div className="mb-4 text-center text-sm text-gray-500">
           {state === "idle" && "マイクをクリックして開始"}
           {state === "connecting" && "接続中..."}
@@ -264,52 +148,66 @@ export default function VoiceChat() {
           {state === "speaking" && "応答を再生中..."}
         </div>
 
-        {/* エラー表示 */}
+        {/* Error */}
         {error && (
-          <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
-            {error}
+          <div
+            role="alert"
+            className="mb-4 flex items-start justify-between rounded-lg bg-red-50 p-3 text-sm text-red-600"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={clearError}
+              className="ml-3 font-bold"
+              aria-label="エラーを閉じる"
+            >
+              ×
+            </button>
           </div>
         )}
 
-        {/* 音声認識結果 */}
-        {transcript && (
+        {/* Transcript */}
+        {currentTranscript && (
           <div className="mb-4 rounded-lg bg-gray-50 p-4">
-            <p className="text-xs text-gray-500">あなたの入力:</p>
-            <p className="text-gray-800">{transcript}</p>
+            <p className="mb-1 text-xs text-gray-500">あなたの入力:</p>
+            <p className="whitespace-pre-wrap text-gray-800">
+              {currentTranscript}
+            </p>
           </div>
         )}
 
-        {/* AI応答 */}
-        {response && (
-          <div className="rounded-lg bg-blue-50 p-4">
-            <p className="text-xs text-gray-500">応答:</p>
-            <p className="text-gray-800">{response}</p>
+        {/* AI response */}
+        {currentResponse && (
+          <div className="mb-4 rounded-lg bg-blue-50 p-4">
+            <p className="mb-1 text-xs text-gray-500">応答:</p>
+            <p className="whitespace-pre-wrap text-gray-800">
+              {currentResponse}
+            </p>
           </div>
         )}
 
-        {/* テキスト入力 */}
+        {/* Text input */}
         <div className="mt-4 flex gap-2">
           <input
             type="text"
+            value={inputText}
+            onChange={(event) => setInputText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                handleSendText();
+              }
+            }}
             placeholder="テキストで入力..."
-            className="flex-1 rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:outline-none"
-            onKeyPress={(e) => {
-              if (e.key === "Enter" && e.currentTarget.value.trim()) {
-                sendTextMessage(e.currentTarget.value.trim());
-                e.currentTarget.value = "";
-              }
-            }}
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-2 outline-none focus:border-blue-500"
           />
+
           <button
-            onClick={(e) => {
-              const input = (e.currentTarget as HTMLElement)
-                .previousElementSibling as HTMLInputElement;
-              if (input.value.trim()) {
-                sendTextMessage(input.value.trim());
-                input.value = "";
-              }
-            }}
-            className="rounded-lg bg-blue-500 px-4 py-2 text-white hover:bg-blue-600"
+            type="button"
+            onClick={handleSendText}
+            disabled={!inputText.trim() || isBusy}
+            aria-label="メッセージを送信"
+            className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send size={20} />
           </button>

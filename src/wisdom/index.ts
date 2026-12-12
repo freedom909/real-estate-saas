@@ -38,6 +38,14 @@ import registerCalendarDependencies from "@/modules/container/calendar.register"
 import { initCalendarSlotModel } from "@/core/calendar/infrastructure/models/calendar-slot.model"
 import { TOKENS_SHARED } from "@/modules/tokens/shared.tokens"
 import { SequelizeTransactionManager } from "@/core/shared/infrastructure/transaction/sequelize-transaction-manager"
+import { createRedis } from "@/infrastructure/redis/redis"
+import { TOKENS_AUTH } from "@/modules/tokens/auth.tokens"
+import SessionModel from "@/subgraphs/auth/infrastructure/models/session.model"
+import SessionRepository from "@/subgraphs/auth/infrastructure/repos/session.repo"
+import { TOKENS_SECURITY } from "@/modules/tokens/security.tokens"
+import Blacklist from "@/security/blacklist/blacklist"
+import { JwtService } from "@/subgraphs/auth/infrastructure/services/jwt.service"
+import { AuthGuard } from "@/subgraphs/auth/guards/auth.guard"
 
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 // ⭐ 注册 DI
@@ -87,7 +95,32 @@ console.log("✅ MySQL connected & BookingModel initialized")
 await mongoose.connect(
   process.env.MONGO_URI || "mongodb://localhost:27017/sendai"
 )
+// ==========================================
+// AUTH GUARD — reuse existing authentication
+// ==========================================
 
+const redis = createRedis();
+
+container.register(TOKENS_AUTH.models.session, {
+  useValue: SessionModel,
+});
+
+container.register(TOKENS_AUTH.repos.sessionRepo, {
+  useClass: SessionRepository,
+});
+
+container.register(TOKENS_SECURITY.services.blacklist, {
+  useValue: new Blacklist(redis),
+});
+
+container.registerSingleton(
+  TOKENS_AUTH.services.jwtService,
+  JwtService
+);
+
+container.registerSingleton(AuthGuard, AuthGuard);
+
+console.log("✅ Existing AuthGuard registered in Wisdom");
 // ⭐ schema
 const typeDefs = gql(
   readFileSync(resolveSchemaPath('src/wisdom/schemas/schema.graphql', 'schemas/schema.graphql'), { encoding: 'utf-8' }),
@@ -117,41 +150,18 @@ app.use(
   verifyInternalServiceRequest,
   express.json(),
   cookieParser(),
-expressMiddleware(server, {
+  expressMiddleware(server, {
   context: async ({ req, res }) => {
-    try {
-      const parsedUser = await getUserFromContext(req);
-
-      // Normalize the role field for AIRequestFactory.
-      const user = parsedUser
-        ? {
-            ...parsedUser,
-            globalRole: parsedUser.role,
-          }
-        : null;
-
-      return {
-        req,
-        res,
-        container,
-        user,
-        tenant: user?.tenantId ?? null,
-      };
-    } catch (err) {
-      console.error("WISDOM CONTEXT ERROR", err);
-
-      return {
-        req,
-        res,
-        container,
-        user: null,
-        tenant: null,
-      };
-    }
+    return {
+      req,
+      res,
+      container,
+      user: null,
+      tenant: null,
+    };
   },
 })
 )
-
 
 httpServer.listen(4200, () => {
   console.log("🔐 wisdom running at http://0.0.0.0:4200/graphql")

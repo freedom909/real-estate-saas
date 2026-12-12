@@ -74,6 +74,7 @@ import { Booking } from "@/core/booking/domain/entities/booking.entity";
 import { ITransactionManager } from "@/core/shared/domain/transaction/i-transaction-manager";
 
 import { runWithSequelizeTransaction } from "@/core/shared/infrastructure/transaction/sequelize-transaction-context";
+import { OutboxEventInput } from "@/core/shared/infrastructure/outbox/outbox.types";
 
 // ------------------------------------------------------------
 // SQLite test database
@@ -90,7 +91,9 @@ let releaseUseCase: ReleaseSlotUseCase;
 
 const LISTING = "listing-1";
 const TENANT = "tenant-1";
-
+const mockOutboxWriter = {
+  write: jest.fn<(event: OutboxEventInput) => Promise<void>>().mockResolvedValue(undefined),
+};
 const NIGHTLY_PRICE = 5000;
 
 function createTransactionManager(): ITransactionManager {
@@ -132,7 +135,8 @@ function makeBookingUseCase(eventBus = createEventBus()) {
     eventBus as any,
     createListingGateway() as any,
     calendarRepository,
-    createTransactionManager()
+    createTransactionManager(),
+    mockOutboxWriter as any,
   );
 
   return {

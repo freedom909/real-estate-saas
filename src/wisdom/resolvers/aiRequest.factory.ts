@@ -11,7 +11,7 @@ export class AIRequestFactory {
   constructor(
     @inject(WISDOM_TOKENS.memory.sessionStore)
     private readonly sessionStore: MemorySessionStore,
-  ) {}
+  ) { }
 
   create(
     source: "web" | "mobile" | "voice",
@@ -41,7 +41,7 @@ export class AIRequestFactory {
 
     const sessionId =
       typeof requestedSessionId === "string" &&
-      requestedSessionId.trim().length > 0
+        requestedSessionId.trim().length > 0
         ? requestedSessionId
         : crypto.randomUUID();
 
@@ -68,10 +68,11 @@ export class AIRequestFactory {
         identity: {
           user: user
             ? {
-                id: user.userId,
-                email: user.email,
-                role: user.globalRole,
-              }
+              id: user.userId,
+              email: user.email,
+              role: user.globalRole,
+
+            }
             : undefined,
           tenant: payload.identity?.tenant,
         },
@@ -85,7 +86,9 @@ export class AIRequestFactory {
 
         resources: {
           ...(payload.resources ?? {}),
-
+          bookingId:
+            payload.resources?.bookingId ??
+            session.lastBookingId,
           searchResults:
             payload.resources?.searchResults?.length
               ? payload.resources.searchResults
@@ -139,7 +142,9 @@ export class AIRequestFactory {
 
         resources: {
           ...(payload.resources ?? {}),
-
+          bookingId:
+            payload.resources?.bookingId ??
+            session.lastBookingId,
           searchResults:
             payload.resources?.searchResults?.length
               ? payload.resources.searchResults
@@ -173,10 +178,10 @@ export class AIRequestFactory {
         identity: {
           user: user
             ? {
-                id: user.userId,
-                email: user.email,
-                role: user.role,
-              }
+              id: user.userId,
+              email: user.email,
+              role: user.globalRole,
+            }
             : undefined,
 
           tenant: payload.identity?.tenant ?? null,
@@ -199,7 +204,9 @@ export class AIRequestFactory {
 
         resources: {
           ...(payload.resources ?? {}),
-
+          bookingId:
+            payload.resources?.bookingId ??
+            session.lastBookingId,
           searchResults:
             payload.resources?.searchResults?.length
               ? payload.resources.searchResults

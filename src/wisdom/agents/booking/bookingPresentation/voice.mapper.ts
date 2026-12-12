@@ -94,7 +94,7 @@ export class BookingVoiceMapper {
 
   private static formatStatus(status: string): string {
     switch (status) {
-      case "PENDING":    return "確認待ち";
+      case "PENDING":    return "ご確認ください";
       case "CONFIRMED":  return "予約確定";
       case "CANCELLED":  return "キャンセル済み";
       case "COMPLETED":  return "利用完了";

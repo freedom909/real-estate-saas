@@ -10,7 +10,7 @@ declare global {
         tenantId?: string;
       };
 
-      tenantId?: string;
+      tenantId?: string | null;
     }
   }
 }

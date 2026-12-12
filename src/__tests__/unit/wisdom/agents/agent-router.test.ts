@@ -52,6 +52,39 @@ describe("AgentRouter - PaymentAgent routing", () => {
     expect(router.route(semantic)).toBe(paymentAgent);
   });
 
+  
+it("routes CONFIRM_BOOKING to BookingAgent even when domain is GENERAL", () => {
+  const semantic = new SemanticContext(
+    "予約を確定してください",
+    [],
+    {
+      type: AgentAction.CONFIRM_BOOKING,
+      confidence: 0.98,
+    },
+    0.98,
+    AIDomain.GENERAL,
+    false
+  );
+
+  expect(router.route(semantic)).toBe(bookingAgent);
+});
+
+it("routes CONFIRM_BOOKING to BookingAgent when domain is BOOKING", () => {
+  const semantic = new SemanticContext(
+    "Confirm my booking",
+    [],
+    {
+      type: AgentAction.CONFIRM_BOOKING,
+      confidence: 0.98,
+    },
+    0.98,
+    AIDomain.BOOKING,
+    true
+  );
+
+  expect(router.route(semantic)).toBe(bookingAgent);
+});
+
   it("does not route normal booking creation to PaymentAgent", () => {
     const semantic = new SemanticContext(
       "Create a booking",

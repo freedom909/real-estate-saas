@@ -31,7 +31,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const STATUS_LABELS: Record<string, string> = {
-  PENDING: "確認待ち",
+  PENDING: "ご確認ください",
   CONFIRMED: "予約確定",
   CHECKED_IN: "チェックイン済み",
   COMPLETED: "利用完了",

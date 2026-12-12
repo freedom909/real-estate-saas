@@ -55,6 +55,10 @@ const mockRepo = {
   findByLatestByCustomerId: jest.fn(),
 };
 
+const mockOutboxWriter = {
+  write: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+};
+
 const mockEventBus = {
   publish: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
 };
@@ -141,7 +145,8 @@ useCase = new CreateBookingUseCase(
   mockEventBus as any,
   mockListingGateway as any,
   mockCalendarRepository as any,
-  mockTransactionManager as any
+  mockTransactionManager as any,
+  mockOutboxWriter as any,
 );
 
   });

@@ -1,4 +1,4 @@
-// src/__tests__/integration/wisdom/wisdom-search-booking.integration.test.ts
+﻿// src/__tests__/integration/wisdom/wisdom-search-booking.integration.test.ts
 
 
 import "reflect-metadata";
@@ -300,7 +300,7 @@ describe("Wisdom search → booking multi-turn integration", () => {
   });
 
 
-  it("restores CREATE_BOOKING when the session is awaiting dates and the user provides no date", async () => {
+  it("continues the pending booking when the user acknowledges without providing dates", async () => {
     const stage = new NormalizeIntentStage();
 
     const semantic = new SemanticContext(
@@ -329,7 +329,7 @@ describe("Wisdom search → booking multi-turn integration", () => {
     expect(ctx.resolvedSemantic.domain).toBe(AIDomain.BOOKING);
   });
 
-  it("does not override the current intent when the user already provides dates", async () => {
+  it("restores CREATE_BOOKING when the session is awaiting dates and the user provides dates", async () => {
     const stage = new NormalizeIntentStage();
 
     const semantic = new SemanticContext(
@@ -362,9 +362,154 @@ describe("Wisdom search → booking multi-turn integration", () => {
 
     await stage.execute(ctx);
 
-    expect(ctx.resolvedSemantic.action.type).toBe(AgentAction.GENERAL);
-    expect(ctx.resolvedSemantic.domain).toBe(AIDomain.GENERAL);
+    expect(ctx.resolvedSemantic.action.type).toBe(
+      AgentAction.CREATE_BOOKING,
+    );
+    expect(ctx.resolvedSemantic.domain).toBe(
+      AIDomain.BOOKING,
+    );
   });
+
+  it("does not hijack a weather question when the session is awaiting booking dates", async () => {
+    const stage = new NormalizeIntentStage();
+
+    const message = "明日の東京の天気を教えてください";
+
+    const semantic = new SemanticContext(
+      message,
+      [],
+      {
+        type: AgentAction.GENERAL,
+        confidence: 0.9,
+      },
+      0.9,
+      AIDomain.GENERAL,
+      true,
+    );
+
+    const ctx = makeCtx(
+      "s-awaiting-dates-weather",
+      message,
+      [],
+    );
+
+    ctx.resolvedSemantic = semantic;
+    ctx.sessionMemory = {
+      bookingDraft: {
+        status: BookingState.AWAITING_DATES,
+        listingId: "listing-001",
+      },
+    };
+
+    await stage.execute(ctx);
+
+    expect(ctx.resolvedSemantic.action.type).toBe(
+      AgentAction.GENERAL,
+    );
+    expect(ctx.resolvedSemantic.domain).toBe(
+      AIDomain.GENERAL,
+    );
+
+    // The pending booking draft must remain available.
+    expect(ctx.sessionMemory?.bookingDraft?.status).toBe(
+      BookingState.AWAITING_DATES,
+    );
+    expect(ctx.sessionMemory?.bookingDraft?.listingId).toBe(
+      "listing-001",
+    );
+  });
+
+  it('does not convert GENERAL "Please confirm this booking" into CREATE_BOOKING', async () => {
+    const stage = new NormalizeIntentStage();
+
+    const message = "Please confirm this booking";
+
+    const semantic = new SemanticContext(
+      message,
+      [],
+      {
+        type: AgentAction.GENERAL,
+        confidence: 0.95,
+      },
+      0.95,
+      AIDomain.GENERAL,
+      true,
+    );
+
+    const ctx = makeCtx(
+      "s-general-confirm-booking",
+      message,
+      [],
+    );
+
+    ctx.resolvedSemantic = semantic;
+
+    // No pending booking draft: this is a standalone GENERAL intent.
+    ctx.sessionMemory = undefined;
+
+    await stage.execute(ctx);
+
+    expect(ctx.resolvedSemantic.action.type).toBe(
+      AgentAction.GENERAL,
+    );
+    expect(ctx.resolvedSemantic.domain).toBe(
+      AIDomain.GENERAL,
+    );
+  });
+
+  
+  it.each([
+    {
+      action: AgentAction.CONFIRM_BOOKING,
+      message: "Please confirm this booking",
+    },
+    {
+      action: AgentAction.CANCEL_BOOKING,
+      message: "Cancel this booking",
+    },
+    {
+      action: AgentAction.MODIFY_BOOKING,
+      message: "Modify this booking",
+    },
+  ])(
+    "preserves explicit $action when the session is awaiting dates",
+    async ({ action, message }) => {
+      const stage = new NormalizeIntentStage();
+
+      const semantic = new SemanticContext(
+        message,
+        [],
+        {
+          type: action,
+          confidence: 0.95,
+        },
+        0.95,
+        AIDomain.BOOKING,
+        true,
+      );
+
+      const ctx = makeCtx(
+        `s-preserve-${action}`,
+        message,
+        [],
+      );
+
+      ctx.resolvedSemantic = semantic;
+
+      ctx.sessionMemory = {
+        bookingDraft: {
+          status: BookingState.AWAITING_DATES,
+          listingId: "listing-001",
+        },
+      };
+
+      await stage.execute(ctx);
+
+      expect(ctx.resolvedSemantic.action.type).toBe(action);
+      expect(ctx.resolvedSemantic.domain).toBe(AIDomain.BOOKING);
+    },
+  );
+
 
   it("preserves search results and booking draft across three turns", async () => {
     // -----------------------------------------------
@@ -467,7 +612,21 @@ describe("Wisdom search → booking multi-turn integration", () => {
     );
 
     const finalSession = sessionStore.get(sessionId);
+    expect(finalSession?.bookingDraft?.listingId).toBe(
+  "listing-001",
+);
 
+expect(finalSession?.bookingDraft?.status).toBe(
+  BookingState.BOOKING,
+);
+
+expect(finalSession?.currentFocus).toEqual(
+  expect.objectContaining({
+    entityType: EntityType.BOOKING,
+    entityId: "booking-integration-001",
+    source: ArtifactType.BOOKING_CREATED,
+  }),
+);
     expect(finalSession?.lastBookingId).toBe(
       "booking-integration-001",
     );

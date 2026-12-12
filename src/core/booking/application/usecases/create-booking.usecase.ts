@@ -24,6 +24,7 @@ import { ITransactionManager } from "@/core/shared/domain/transaction/i-transact
 import { InMemoryEventBus } from "@/shared/eventbus/in-memory-event-bus";
 import { generateReservationNumber } from "../reservation.number";
 import { parseDateOnly } from "@/infrastructure/utils/parseDateOnly";
+import { OutboxWriter } from "@/core/shared/infrastructure/outbox/outbox.writer";
 
 export interface BookingActor {
   customerId: string;
@@ -52,7 +53,10 @@ export class CreateBookingUseCase {
     private calendarRepository: ICalendarRepository,
 
     @inject(TOKENS_SHARED.sequelizeTransactionManager)
-    private transactionManager: ITransactionManager
+    private transactionManager: ITransactionManager,
+
+    @inject(TOKENS_SHARED.services.outboxWriter)
+    private outboxWriter: OutboxWriter
   ) {}
 
   async execute(input: CreateBookingInput, actor: BookingActor) {
@@ -139,8 +143,29 @@ export class CreateBookingUseCase {
       );
 
       await this.repo.save(booking);
-    });
+      await this.outboxWriter.write({
+        eventId: uuidv4(),
+    aggregateType: "BOOKING",
+    aggregateId: booking.id,
+    eventType: "BOOKING_CREATED",
 
+    tenantId: booking.tenantId,
+    customerId: booking.customerId,
+
+    payload: {
+      bookingId: booking.id,
+      reservationNumber: booking.reservationNumber,
+      listingId: booking.listingId,
+      customerId: booking.customerId,
+      tenantId: booking.tenantId,
+      checkInDate: booking.dateRange.checkInDate,
+      checkOutDate: booking.dateRange.checkOutDate,
+      price: booking.price,
+      status: booking.status,
+      lifecycleStatus: booking.lifecycleStatus,
+      },
+    });
+  });
     // 7. Publish the event only after the transaction commits.
     // Event failure must not roll back an already-created booking.
     try {

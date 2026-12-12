@@ -54,6 +54,14 @@ console.log("  ✅ Voice container loaded")
 registerEventBus()
 console.log("  ✅ Event Bus container loaded")
 import dns from 'dns';
+import { AuthGuard } from "@/subgraphs/auth/guards/auth.guard"
+import { TOKENS_AUTH } from "@/modules/tokens/auth.tokens"
+import { JwtService } from "@/subgraphs/auth/infrastructure/services/jwt.service"
+import Blacklist from "@/security/blacklist/blacklist"
+import { TOKENS_SECURITY } from "@/modules/tokens/security.tokens"
+import SessionRepository from "@/subgraphs/auth/infrastructure/repos/session.repo"
+import SessionModel from "@/subgraphs/auth/infrastructure/models/session.model"
+import { createRedis } from "@/infrastructure/redis/redis"
 
 // ⭐ MySQL — initialize BookingModel so SequelizeBookingRepository works
 await connectMySQL()
@@ -66,7 +74,34 @@ dns.setServers(["8.8.8.8", "1.1.1.1"]);
 await mongoose.connect(
   process.env.MONGO_URI || "mongodb://localhost:27017/sendai"
 )
+// ==========================================
+// AUTH GUARD — reuse existing authentication
+// ==========================================
 
+const redis = createRedis();
+
+container.register(TOKENS_AUTH.models.session, {
+  useValue: SessionModel,
+});
+
+container.register(TOKENS_AUTH.repos.sessionRepo, {
+  useClass: SessionRepository,
+});
+
+container.register(TOKENS_SECURITY.services.blacklist, {
+  useValue: new Blacklist(redis),
+});
+
+container.registerSingleton(
+  TOKENS_AUTH.services.jwtService,
+  JwtService,
+);
+
+container.registerSingleton(AuthGuard, AuthGuard);
+
+const authGuard = container.resolve(AuthGuard);
+
+console.log("✅ Existing AuthGuard registered in Voice");
 // ⭐ schema
 const typeDefs = gql(
   readFileSync(resolveSchemaPath("src/voice/schema.graphql", "schema.graphql"), "utf-8")
@@ -91,7 +126,7 @@ const httpServer = http.createServer(app)
 setupVoiceWebSocket(httpServer)
 
 // ⭐ REST routes for voice
-app.use("/api", voiceRoutes)
+app.use("/api", authGuard.middleware(),voiceRoutes)
 
 app.use(
   "/graphql",
@@ -102,36 +137,12 @@ app.use(
   verifyInternalServiceRequest,
   express.json(),
   cookieParser(),
- expressMiddleware(server, {
-  context: async ({ req, res }) => {
-
-    try {
-
-      const user =
-        await getUserFromToken(req);
-
-      return {
-        req,
-        res,
-        container,
-        user: user ?? null
-      };
-
-    } catch (err) {
-
-      console.error(
-        "CONTEXT ERROR",
-        err
-      );
-
-      return {
-        req,
-        res,
-        container,
-        user: null
-      };
-    }
-  }
+  expressMiddleware(server, {
+  context: async ({ req, res }) => ({
+    req,
+    res,
+    container,
+  }),
 })
 )
 

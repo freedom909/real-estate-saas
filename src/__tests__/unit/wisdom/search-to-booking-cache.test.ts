@@ -79,22 +79,27 @@ describe("Search → cache → booking (ご注文) regression", () => {
   });
 
   // ── 2. NormalizeIntentStage: regex + domain override ────────────
-  it("normalizeIntent upgrades 注文-phrases to CREATE_BOOKING with BOOKING domain", async () => {
-    const stage = new NormalizeIntentStage();
-    const generalSemantic = new SemanticContext(
-      "ご注文もらえませんか？",
-      [],
-      { type: AgentAction.GENERAL, confidence: 0.5 },
-      0.5,
-      AIDomain.GENERAL,
-      true,
-    );
-    const ctx = makeCtx("s-normalize", "ご注文もらえませんか？", []);
-    ctx.resolvedSemantic = generalSemantic;
-    await stage.execute(ctx);
-    expect(ctx.resolvedSemantic.action.type).toBe(AgentAction.CREATE_BOOKING);
-    expect(ctx.resolvedSemantic.domain).toBe(AIDomain.BOOKING);
-  });
+// ── 2. NormalizeIntentStage: do not force booking without draft ──
+it("does not upgrade GENERAL to CREATE_BOOKING without an awaiting booking draft", async () => {
+  const stage = new NormalizeIntentStage();
+
+  const generalSemantic = new SemanticContext(
+    "ご注文もらえませんか？",
+    [],
+    { type: AgentAction.GENERAL, confidence: 0.5 },
+    0.5,
+    AIDomain.GENERAL,
+    true,
+  );
+
+  const ctx = makeCtx("s-normalize", "ご注文もらえませんか？", []);
+  ctx.resolvedSemantic = generalSemantic;
+
+  await stage.execute(ctx);
+
+  expect(ctx.resolvedSemantic.action.type).toBe(AgentAction.GENERAL);
+  expect(ctx.resolvedSemantic.domain).toBe(AIDomain.GENERAL);
+});
 
   // ── 3. ArtifactMemoryStage caches listings ──────────────────────
   it("search turn persists listings to the global cache", async () => {
@@ -131,12 +136,6 @@ sessionStore.set("s-book", session);
 
   const createBookingUseCase = { execute: jest.fn() };
   const unused = { execute: jest.fn() };
-
-  // Mock payment capability; this test does not execute payment.
-const processPaymentCapability = {
-  execute: jest.fn(),
-};
-
 
 const agent = new BookingAgent(
   unused as any, // cancel
@@ -177,17 +176,12 @@ const agent = new BookingAgent(
 
   // 不允许在用户选择前创建预约
   expect(createBookingUseCase.execute).not.toHaveBeenCalled();
-
-  // 本测试不是支付请求
-  expect(processPaymentCapability.execute).not.toHaveBeenCalled();
 });
 
   it("booking turn with empty cache asks the user which listing", async () => {
     const createBookingUseCase = { execute: jest.fn() };
     const unused = { execute: jest.fn() };
-      const processPaymentCapability = {
-    execute: jest.fn(),
-  };
+
     const agent = new BookingAgent(
       unused as any,
       createBookingUseCase as any,

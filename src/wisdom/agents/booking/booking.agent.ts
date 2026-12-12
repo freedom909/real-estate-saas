@@ -15,14 +15,18 @@ import { ConfirmBookingUseCase } from "@/core/booking/application/usecases/confi
 import { CompleteBookingUseCase } from "@/core/booking/application/usecases/complete-booking.usecase";
 import { GetBookingsForCustomerUseCase } from "@/core/booking/application/usecases/getBookingsForCustomer.useCase";
 import { WISDOM_TOKENS } from "@/wisdom/container/tokens/wisdom.tokens";
+
 import { MemorySessionStore } from "@/wisdom/memory/session/session-memory.store";
 
 import { BookingVoiceMapper, BookingVoiceInput } from "./bookingPresentation/voice.mapper";
 import { BookingState } from "@/core/booking/domain/state/booking-state";
-
+import PolicyEngine from "@/rbac/policy.engine";
+import { Action, Resource } from "@/rbac/types";
+import { normalizeRole } from "@/core/shared/domain/role";
 
 @injectable()
 export class BookingAgent implements IDomainAgent {
+  private readonly policyEngine = new PolicyEngine();
   constructor(
     @inject(delay(() => CancelBookingUseCase))
     private cancelBookingUseCase: CancelBookingUseCase,
@@ -38,7 +42,7 @@ export class BookingAgent implements IDomainAgent {
     private getBookingsForCustomerUseCase: GetBookingsForCustomerUseCase,
 
     @inject(WISDOM_TOKENS.memory.sessionStore)
-    private sessionStore: MemorySessionStore,
+    private sessionStore: MemorySessionStore,   
   ) {}
 
   async execute(semantic: SemanticContext, context: AIContext): Promise<WisdomResponse> {
@@ -80,6 +84,7 @@ export class BookingAgent implements IDomainAgent {
     }
   }
 
+
   // ─── CREATE BOOKING ──────────────────────────────────────────
 
   private async handleCreateBooking(
@@ -100,6 +105,12 @@ const previousDraft = sessionMemory?.bookingDraft;
 if (searchResults.length === 0) {
   searchResults = sessionMemory?.searchResults ?? [];
 }
+
+console.log("[BookingAgent] Restored search results:", {
+  sessionId,
+  count: searchResults.length,
+  hasBookingDraft: !!previousDraft,
+});
 
 console.log("[BookingAgent] Previous booking draft:", {
   listingId: previousDraft?.listingId,
@@ -564,22 +575,104 @@ private async handleGetBooking(
 
   // ─── CONFIRM BOOKING ─────────────────────────────────────────
 
-  private async handleConfirmBooking(
-    bookingId: string | undefined,
-    _semantic: SemanticContext,
-    context: AIContext,
+private async handleConfirmBooking(
+  bookingId: string | undefined,
+  _semantic: SemanticContext,
+  context: AIContext,
   ): Promise<WisdomResponse> {
-    if (!bookingId) {
-      return {
-        success: true,
-        domain: "BOOKING" as any,
-        primaryAction: { name: AgentAction.CONFIRM_BOOKING, confidence: 0.9 },
-        summary: "どの予約を確定しますか？予約番号を教えてください。",
-        artifacts: [],
-      };
-    }
 
-    const result = await this.confirmBookingUseCase.execute(bookingId);
+  // 1. Resolve authenticated identity
+  const user = context.identity?.user;
+
+  if (!user?.id) {
+    return {
+      success: false,
+      domain: "BOOKING" as any,
+      primaryAction: {
+        name: AgentAction.CONFIRM_BOOKING,
+        confidence: 0.95,
+      },
+      summary: "予約を確認する権限がありません。",
+      artifacts: [],
+    };
+  }
+
+  // 2. Ask for booking ID when it is missing
+  if (!bookingId) {
+    return {
+      success: false, 
+      domain: "BOOKING" as any,
+      primaryAction: {
+        name: AgentAction.CONFIRM_BOOKING,
+        confidence: 0.9,
+      },
+      summary: "どの予約を確定しますか？予約番号を教えてください。",
+      artifacts: [],
+    };
+  }
+// 3. Read booking owner from database
+let booking;
+
+try {
+  booking = await this.getBookingUseCase.execute(bookingId);
+} catch (error) {
+    if (error instanceof Error && error.message === "Not found") {
+  return {
+    success: false,
+    domain: "BOOKING" as any,
+    primaryAction: {
+      name: AgentAction.CONFIRM_BOOKING,
+      confidence: 0.95,
+    },
+    summary: "予約が存在しません。",
+    artifacts: [],
+  };
+}
+  throw error;
+}
+  // Fail closed if the booking has no valid owner
+  if (!booking?.customerId) {
+    return {
+      success: false,
+      domain: "BOOKING" as any,
+      primaryAction: {
+        name: AgentAction.CONFIRM_BOOKING,
+        confidence: 0.95,
+      },
+      summary: "予約を確認する権限がありません。",
+      artifacts: [],
+    };
+  }
+
+  // 4. Apply the same RBAC policy used by GraphQL
+  const allowed = this.policyEngine.can(
+    Action.CONFIRM,
+    Resource.BOOKING,
+    {
+      user: {
+        id: user.id,
+        role: normalizeRole(user.role ?? "CUSTOMER"),
+      },
+      resourceOwnerId: booking.customerId,
+    },
+  );
+
+  // 5. Reject unauthorized users before executing confirmation
+  if (!allowed) {
+    return {
+      success: false,
+      domain: "BOOKING" as any,
+      primaryAction: {
+        name: AgentAction.CONFIRM_BOOKING,
+        confidence: 0.95,
+      },
+      summary: "予約を確認する権限がありません。",
+      artifacts: [],
+    };
+  }
+
+  // 6. Execute confirmation only after authorization
+  const result = await this.confirmBookingUseCase.execute(bookingId);
 
     // result is a Booking entity instance
     const listingName = context.resources?.searchResults?.find(

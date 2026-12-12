@@ -12,8 +12,7 @@ import { withAuthorization } from "@/infrastructure/auth/withAuthorization";
 import { Action, Resource } from "@/rbac/types";
 import { TOKENS_BOOKING } from "@/modules/tokens/booking.tokens";
 import { container } from "tsyringe";
-import { query } from "express";
-import { GetBookingForUserUseCase } from "@/core/booking/application/usecases/getBookingForUser.usecase";
+
 import { Role } from "@/core/shared/domain/role";
 import ListingModel from "@/core/listing/infrastructure/models/listing.model";
 
@@ -40,14 +39,7 @@ export const resolvers = {
         }
       },
     }),
-    // bookingsForCustomer: async (_: any, { userId }: any) => {
-    //   const repo =
-    //     container.resolve<IBookingRepository>(
-    //       TOKENS_BOOKING.repository.bookingRepository
-    //     );
 
-    //   return repo.findByCustomerId(userId);
-    // },
     bookingsForTenant: async (
       _: any,
       { tenantId, status }: { tenantId?: string; status?: string },
@@ -215,10 +207,7 @@ export const resolvers = {
         const booking = await repo.findById(id);
         if (!booking) return null;
 
-        // Return the LISTING OWNER's ID, not the customer ID
-        // The listing owner is the one who should confirm bookings
-        const listing = await ListingModel.findByPk(booking.listingId);
-        return (listing as any)?.ownerId ?? booking.customerId;
+    return booking.customerId;
       },
     }),
 

@@ -34,6 +34,7 @@ jest.mock("@/shared/eventbus/in-memory-event-bus", () => ({
 import { CreateBookingUseCase } from "@/core/booking/application/usecases/create-booking.usecase";
 import { BookingPricingService } from "@/core/booking/domain/service/booking-pricing.service";
 import { DateRange } from "@/core/booking/domain/value-objects/date-range.vo";
+import { OutboxEventInput } from "@/core/shared/infrastructure/outbox/outbox.types";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -98,7 +99,10 @@ const transactionManager = {
 describe("Booking creation flow (integration)", () => {
   let mocks: ReturnType<typeof createMocks>;
   let useCase: CreateBookingUseCase;
-
+  const mockOutboxWriter = {
+  write: jest.fn<(event: OutboxEventInput) => Promise<void>>()
+    .mockResolvedValue(undefined),
+};
   beforeEach(() => {
     jest.clearAllMocks();
     mocks = createMocks();
@@ -108,6 +112,7 @@ describe("Booking creation flow (integration)", () => {
       mocks.listingGateway as any,
       mocks.calendarRepository as any,
       mocks.transactionManager as any,
+      mockOutboxWriter as any,
     );
   });
 

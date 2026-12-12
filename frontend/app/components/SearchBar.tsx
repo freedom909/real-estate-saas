@@ -4,6 +4,8 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { Mic, MicOff, Search, Loader2, Volume2 } from "lucide-react";
 import { useMutation } from "@apollo/client/react";
 import { CHAT } from "../graphql/chat/mutations/chat";
+import { isAuthenticated } from "../services/auth.service";
+import Link from "next/link";
 
 type ChatResponse = {
   chat: {
@@ -105,7 +107,7 @@ export default function SearchBar({ onResults }: SearchBarProps) {
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const [chat, { loading }] = useMutation<ChatResponse>(CHAT);
   const [isSupported, setIsSupported] = useState(false);
-
+  const [showLoginNotice, setShowLoginNotice] = useState(false);
   const isListening = micState === "listening";
   const isProcessing = micState === "processing";
 
@@ -135,42 +137,45 @@ export default function SearchBar({ onResults }: SearchBarProps) {
   // );
 
   const sendQuery = useCallback(
-  async (text: string) => {
-    const message = text.trim();
+    async (text: string) => {
+      const message = text.trim();
 
-    if (!message) {
-      console.warn("[SearchBar] Empty message");
-      return;
-    }
-
-    console.log("[SearchBar] Sending message:", message);
-
-    setMicState("processing");
-
-    try {
-      const result= await chat({
-        variables: {
-          message,
-        },
-      });
-
-      console.log("[SearchBar] GraphQL data:", result);
-      console.log("[SearchBar] GraphQL errors:", result.error);
-
-      if (result?.data?.chat) {
-        console.log("[SearchBar] Calling onResults:", result.data.chat);
-        onResults?.(result.data.chat);
-      } else {
-        console.error("[SearchBar] No chat response returned");
+      if (!message) {
+        console.warn("[SearchBar] Empty message");
+        return;
       }
-    } catch (err) {
-      console.error("[SearchBar] GraphQL request failed:", err);
-    } finally {
-      setMicState("idle");
-    }
-  },
-  [chat, onResults]
-);
+      if (!isAuthenticated()) {
+        setShowLoginNotice(true);
+        return;
+      }
+      console.log("[SearchBar] Sending message:", message);
+
+      setMicState("processing");
+
+      try {
+        const result = await chat({
+          variables: {
+            message,
+          },
+        });
+
+        console.log("[SearchBar] GraphQL data:", result);
+        console.log("[SearchBar] GraphQL errors:", result.error);
+
+        if (result?.data?.chat) {
+          console.log("[SearchBar] Calling onResults:", result.data.chat);
+          onResults?.(result.data.chat);
+        } else {
+          console.error("[SearchBar] No chat response returned");
+        }
+      } catch (err) {
+        console.error("[SearchBar] GraphQL request failed:", err);
+      } finally {
+        setMicState("idle");
+      }
+    },
+    [chat, onResults]
+  );
   const startListening = useCallback(() => {
     if (!isSupported) return;
 
@@ -204,8 +209,14 @@ export default function SearchBar({ onResults }: SearchBarProps) {
 
       if (final) {
         setQuery(final);
-        setMicState("processing");
-        sendQuery(final);
+
+        if (isAuthenticated()) {
+          setMicState("processing");
+          sendQuery(final);
+        } else {
+          // 未登录：保留语音识别结果，但不发送 AI 请求
+          setShowLoginNotice(true);
+        }
       }
     };
 
@@ -233,9 +244,19 @@ export default function SearchBar({ onResults }: SearchBarProps) {
   const toggleListening = () => {
     if (isListening) {
       stopListening();
-    } else if (!isProcessing) {
-      startListening();
+      return;
     }
+
+    if (isProcessing) return;
+
+    if (!isAuthenticated()) {
+      setShowLoginNotice(true);
+    } else {
+      setShowLoginNotice(false);
+    }
+
+    // 无论是否登录，都允许启动浏览器语音识别
+    startListening();
   };
 
   const handleSearch = () => {
@@ -244,13 +265,13 @@ export default function SearchBar({ onResults }: SearchBarProps) {
     }
   };
 
-const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-    e.preventDefault();
-    e.stopPropagation();
-    handleSearch();
-  }
-};
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleSearch();
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -261,8 +282,35 @@ const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
   const displayText = isListening ? (interimTranscript || query) : query;
 
   return (
-    <div className="mx-auto mt-10 flex max-w-3xl items-center gap-4 rounded-2xl bg-white p-4 text-gray-900 shadow-2xl">
-      <Search className="shrink-0 text-gray-500" size={24} />
+    <div className="relative mx-auto mt-10 flex max-w-3xl items-center gap-4 rounded-2xl bg-white p-4 text-gray-900 shadow-2xl">
+      {showLoginNotice && (
+        <div
+          role="alert"
+          className="absolute left-0 top-full z-50 mt-3 w-full rounded-xl border border-blue-200 bg-white p-4 text-left shadow-xl"
+        >
+          <p className="text-sm leading-6 text-gray-800">
+            音声入力によるAIアシスタントのご利用にはログインが必要です。
+          </p>
+
+          <div className="mt-3 flex justify-end">
+            <Link
+              href="/login"
+              className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+            >
+              ログイン
+            </Link>
+          </div>
+        </div>
+      )}
+      <button
+  type="button"
+  onClick={handleSearch}
+  disabled={!query.trim() || isProcessing || isListening}
+  aria-label="Search"
+  className="shrink-0 text-gray-500 transition hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+>
+  <Search size={24} />
+</button>
 
       {/* <input
         type="text"
@@ -283,38 +331,25 @@ const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         disabled={isProcessing || isListening}
       /> */}
 
-    <input
-  type="text"
-  placeholder={
-    isListening
-      ? "Listening..."
-      : isProcessing
-        ? "Processing..."
-        : "東京のホテルを探してください"
-  }
-  className="min-w-0 flex-1 border-none text-lg outline-none"
-  value={displayText}
-  onChange={(e) => {
-    setQuery(e.target.value);
-    setInterimTranscript("");
-  }}
-  onKeyDown={handleKeyDown}
-  disabled={isProcessing || isListening}
-/>
+      <input
+        type="text"
+        placeholder={
+          isListening
+            ? "Listening..."
+            : isProcessing
+              ? "Processing..."
+              : "東京のホテルを探してください"
+        }
+        className="min-w-0 flex-1 border-none text-lg outline-none"
+        value={displayText}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setInterimTranscript("");
+        }}
+        onKeyDown={handleKeyDown}
+        disabled={isProcessing || isListening}
+      />
 
-<button
-  type="button"
-  onClick={handleSearch}
-  disabled={!query.trim() || isProcessing || isListening}
-  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-sky-600 text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
-  aria-label="Search"
->
-  {isProcessing ? (
-    <Loader2 className="animate-spin" size={22} />
-  ) : (
-    <Search size={22} />
-  )}
-</button>
 
       {/* Mic Button with visual indicators */}
       <div className="relative shrink-0">
@@ -343,12 +378,11 @@ const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
             shadow-xl transition-all duration-300
             hover:scale-110 active:scale-95
             disabled:cursor-not-allowed disabled:opacity-50
-            ${
-              isListening
-                ? "bg-red-600 hover:bg-red-700 shadow-red-500/40"
-                : isProcessing
-                  ? "bg-blue-500"
-                  : "bg-blue-600 hover:bg-blue-700"
+            ${isListening
+              ? "bg-red-600 hover:bg-red-700 shadow-red-500/40"
+              : isProcessing
+                ? "bg-blue-500"
+                : "bg-blue-600 hover:bg-blue-700"
             }
           `}
         >

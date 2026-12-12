@@ -1,4 +1,4 @@
-// src/wisdom/orchestration/reference.stage.ts
+// src/wisdom/orchestration/stage/reference.stage.ts
 
 
 import { inject, injectable } from "tsyringe";
@@ -55,11 +55,13 @@ export class ReferenceStage implements IPipelineStage {
   }
 
   /**
-   * Restore a real booking ID from the current conversation focus.
+   * Restore a real booking ID from the current conversation context.
    *
-   * Only PROCESS_PAYMENT can use this implicit reference.
+   * Only PROCESS_PAYMENT can use an implicit booking reference.
    * Explicit booking IDs always take precedence.
-   * Listing IDs and lastBookingId are never used as fallbacks.
+   * AIRequestFactory may provide session.lastBookingId as a fallback.
+   * If no booking ID is available in the request resources,
+   * currentFocus may be used when it refers to a BOOKING.
    */
   private restoreBookingReference(ctx: WisdomPipelineContext): void {
     if (ctx.semantic?.action?.type !== AgentAction.PROCESS_PAYMENT) {

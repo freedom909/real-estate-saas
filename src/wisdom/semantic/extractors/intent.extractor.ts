@@ -21,15 +21,25 @@ const BOOKING_ACTION_RULES: {
   action: AgentAction;
 }[] = [
     // 1. 确定预约：必须是明确的确认/批准意图
-    {
-      keywords: [
-        "confirm booking",
-        "confirm reservation",
-        "予約を確定",
-        "予約を承認",
-      ],
-      action: AgentAction.CONFIRM_BOOKING,
-    },
+    // 1. CONFIRM BOOKING
+{
+  keywords: [
+    "confirm booking",
+    "confirm reservation",
+    "予約を確定",
+    "予約は確定",
+    "予約を承認",
+    "予約は承認",
+
+    // Explicit Japanese confirmation expressions
+    "予約は確認しました",
+    "予約を確定しました",
+    "予約を確定します",
+    "予約を確認して確定",
+    "予約の確定をお願いします",
+  ],
+  action: AgentAction.CONFIRM_BOOKING,
+},
 
     // 2. 查询预约：不是确认预约
     {

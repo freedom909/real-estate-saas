@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Hero from "./components/Hero";
-import SearchBar from "./components/SearchBar";
+
 import ChatWindow from "./components/ChatWindow";
 import FeaturedListings from "./components/FeaturedListings";
 import CategorySection from "./components/CategorySection";

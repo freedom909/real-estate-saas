@@ -175,4 +175,114 @@ describe("AIRequestFactory session continuity", () => {
       secondRequest.context.runtime.sessionId,
     );
   });
+    it("maps Voice globalRole to AI identity role", () => {
+    const request = factory.create("voice", {
+      transcript: "Hello",
+
+      identity: {
+        user: {
+          userId: "user-001",
+          sessionId: "session-001",
+          email: "test@example.com",
+          globalRole: "CUSTOMER",
+        },
+        tenant: "tenant-001",
+      },
+
+      runtime: {
+        session: {
+          id: "session-001",
+        },
+      },
+
+      resources: {},
+    });
+
+    expect(request.context.identity.user).toEqual({
+      id: "user-001",
+      email: "test@example.com",
+      role: "CUSTOMER",
+    });
+
+    expect(request.context.identity.tenant).toBe("tenant-001");
+
+    expect(request.context.runtime.sessionId).toBe("session-001");
+  });
+
+  it("restores last booking ID across two Voice requests", () => {
+  const sessionId = "booking-session-001";
+  const bookingId = "booking-001";
+
+  factory.create("voice", {
+    transcript: "予約を作成してください",
+    identity: {
+      user: {
+        userId: "user-001",
+        role: "CUSTOMER",
+      },
+    },
+    runtime: {
+      session: {
+        id: sessionId,
+      },
+    },
+    resources: {},
+  });
+
+  const session = sessionStore.get(sessionId);
+
+  expect(session).toBeDefined();
+
+  // Simulate BookingAgent saving the created booking ID.
+  session!.lastBookingId = bookingId;
+
+  const secondRequest = factory.create("voice", {
+    transcript: "予約を確定してください",
+    identity: {
+      user: {
+        userId: "user-001",
+        role: "CUSTOMER",
+      },
+    },
+    runtime: {
+      session: {
+        id: sessionId,
+      },
+    },
+    resources: {},
+  });
+
+  expect(
+    secondRequest.context.resources.bookingId,
+  ).toBe(bookingId);
+});
+
+it("prefers explicitly provided booking ID over session lastBookingId", () => {
+  const sessionId = "booking-session-002";
+
+  const session = sessionStore.getOrCreate(sessionId);
+  session.lastBookingId = "booking-old";
+
+  const request = factory.create("voice", {
+    transcript: "予約を確定してください",
+    identity: {
+      user: {
+        userId: "user-001",
+        role: "CUSTOMER",
+      },
+    },
+    runtime: {
+      session: {
+        id: sessionId,
+      },
+    },
+    resources: {
+      bookingId: "booking-explicit",
+    },
+  });
+
+  expect(request.context.resources.bookingId).toBe(
+    "booking-explicit",
+  );
+});
 });

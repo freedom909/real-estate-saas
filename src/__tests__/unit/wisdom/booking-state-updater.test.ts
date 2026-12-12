@@ -5,6 +5,7 @@ import { BookingStateUpdater } from "@/wisdom/memory/booking-state-updater";
 import { MemorySessionStore } from "@/wisdom/memory/session/session-memory.store";
 import { MemoryContext } from "@/wisdom/memory/type/memory-context";
 import { BookingState } from "@/core/booking/domain/state/booking-state";
+import { EntityType } from "@/wisdom/shared/enums/entity-type.enum";
 
 describe("BookingStateUpdater", () => {
   let updater: BookingStateUpdater;
@@ -83,6 +84,11 @@ describe("BookingStateUpdater", () => {
     entityId: "booking-1",
     source: "BOOKING_CREATED",
   });
+  expect(session!.currentFocus).toMatchObject({
+  entityType: EntityType.BOOKING,
+  entityId: "booking-1",
+  source: "BOOKING_CREATED",
+});
 });
 
     it("should update search results when new search is performed", () => {

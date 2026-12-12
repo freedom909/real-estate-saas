@@ -39,6 +39,16 @@ if (semantic.action?.type === AgentAction.SEARCH_LISTING) {
 
   return ctx;
 }
+
+// Preserve explicitly recognized business actions.
+// Normalize only GENERAL or unresolved intents.
+if (
+  semantic.action &&
+  semantic.action.type !== AgentAction.GENERAL &&
+  semantic.action.type !== AgentAction.CREATE_BOOKING
+) {
+  return ctx;
+}
     const raw = semantic.rawInput.toLowerCase();
 
     // --------------------------------------------------
@@ -46,12 +56,12 @@ if (semantic.action?.type === AgentAction.SEARCH_LISTING) {
     // --------------------------------------------------
 
     const hasEnglishBookingIntent =
-      /\b(book|reserve|confirm)\b/.test(raw) &&
+      /\b(book|reserve)\b/.test(raw) &&
       !/\b(cancel|delete)\b/.test(raw);
 
-    const hasJapaneseBookingIntent =
-      /予約|注文|ご注文|頼ん|とりたい|取りたい/.test(raw) &&
-      !/キャンセル|取消/.test(raw);
+const hasJapaneseBookingIntent =
+  /(?:予約|注文|ご注文)(?:を)?(?:ください|して(?:ください|ほしい|いただけますか)?|したい(?:です)?|お願い(?:します|できますか)?|希望(?:します|です)?|取りたい(?:です)?|願います)|(?:頼みたい|頼んでください|頼んでもらえますか)/.test(raw) &&
+  !/キャンセル|取消/.test(raw);
 
     const hasBookingIntent =
       hasEnglishBookingIntent || hasJapaneseBookingIntent;
@@ -96,7 +106,14 @@ if (semantic.action?.type === AgentAction.SEARCH_LISTING) {
     // 4. 判断是否需要恢复预约意图
     // --------------------------------------------------
 
-    const shouldContinueBooking = isWaitingForDates && !hasDateEntity;
+   const isBookingAcknowledgement =
+  /^(はい|はい。|お願いします|お願いします。|よろしくお願いします|承知しました|好的|可以|好|ok|okay)$/i.test(
+    semantic.rawInput.trim(),
+  );
+
+const shouldContinueBooking =
+  isWaitingForDates &&
+  (hasDateEntity || isBookingAcknowledgement);
 
     const shouldNormalizeBooking =
       (hasBookingIntent &&

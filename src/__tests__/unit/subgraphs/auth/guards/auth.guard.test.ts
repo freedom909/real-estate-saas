@@ -79,7 +79,9 @@ describe("AuthGuard", () => {
       mockBlacklist.isBlacklisted.mockResolvedValue(false);
 
       mockSessionRepo.findActiveBySessionId.mockResolvedValue(
-        createActiveSession()
+          createActiveSession({
+    activeTenantId: "tenant-001",
+  })
       );
 
       const req = createMockReq({
@@ -91,6 +93,7 @@ describe("AuthGuard", () => {
       expect(result).toEqual({
         userId: "user-1",
         sessionId: "sess-1",
+        activeTenantId: "tenant-001",
       });
 
       expect(mockSessionRepo.findActiveBySessionId).toHaveBeenCalledWith(
@@ -381,6 +384,7 @@ describe("AuthGuard", () => {
       expect((req as any).user).toEqual({
         userId: "user-1",
         sessionId: "sess-1",
+        tenantId: null,
         type: "access",
       });
 

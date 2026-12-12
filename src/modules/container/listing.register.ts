@@ -1,4 +1,4 @@
-// FILE: src/subgraphs/listing/container/index.ts
+// FILE: src/modules/container/listing.register.ts
 
 import { container } from 'tsyringe';
 import { TOKENS_LISTING } from '@/modules/tokens/listing.tokens';

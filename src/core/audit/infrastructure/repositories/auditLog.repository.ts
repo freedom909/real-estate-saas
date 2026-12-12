@@ -1,4 +1,4 @@
-// src/modules/audit/infrastructure/repositories/auditLog.repository.ts
+// src/core/audit/infrastructure/repositories/auditLog.repository.ts
 
 import { injectable, inject } from "tsyringe";
 

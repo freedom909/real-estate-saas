@@ -61,8 +61,11 @@ import { runWithSequelizeTransaction } from "@/core/shared/infrastructure/transa
 import { SlotStatus } from "@/core/calendar/domain/value-objects/slot-status";
 
 import { BookingStatus } from "@/core/booking/domain/value-objects/booking-status";
-
 import { Booking } from "@/core/booking/domain/entities/booking.entity";
+import { OutboxEventInput } from "@/core/shared/infrastructure/outbox/outbox.types";
+import { OutboxWriter } from "@/core/shared/infrastructure/outbox/outbox.writer";
+import { OutboxRepository } from "@/core/shared/infrastructure/outbox/outbox.repository";
+import OutboxEventModel, { initOutboxEventModel } from "@/core/shared/infrastructure/outbox/outbox-event.model";
 
 let sequelize: Sequelize;
 let dbFile: string;
@@ -76,6 +79,8 @@ const TENANT_ID = "create-transaction-tenant-001";
 
 const CHECK_IN = "2026-12-01";
 const CHECK_OUT = "2026-12-04";
+
+let outboxWriter: OutboxWriter;
 
 const NIGHTLY_PRICE = 5000;
 const EXPECTED_PRICE = 15000;
@@ -111,14 +116,16 @@ function createEventBus() {
 }
 
 function createUseCase(
-  eventBus = createEventBus()
+  eventBus = createEventBus(),
+  writer: OutboxWriter = outboxWriter
 ): CreateBookingUseCase {
   return new CreateBookingUseCase(
     bookingRepository,
     eventBus as any,
     createListingGateway(),
     calendarRepository,
-    createTransactionManager()
+    createTransactionManager(),
+    writer,
   );
 }
 
@@ -154,7 +161,14 @@ async function getSavedCalendarSlots() {
     order: [["date", "ASC"]],
   });
 }
-
+async function getSavedOutboxEvents() {
+  return OutboxEventModel.findAll({
+    where: {
+      aggregateType: "BOOKING",
+      tenantId: TENANT_ID,
+    },
+  });
+}
 beforeAll(async () => {
   dbFile = path.join(
     os.tmpdir(),
@@ -175,13 +189,20 @@ beforeAll(async () => {
   initBookingModel(sequelize);
   initCalendarSlotModel(sequelize);
 
+  // Outbox also uses this test SQLite connection.
+  initOutboxEventModel(sequelize);
+
   await sequelize.sync({
     force: true,
   });
 
   bookingRepository = new SequelizeBookingRepository();
   calendarRepository = new CalendarRepository();
-}, 30000);
+
+  outboxWriter = new OutboxWriter(
+    new OutboxRepository()
+  );
+})
 
 beforeEach(async () => {
   await BookingModel.destroy({
@@ -190,6 +211,11 @@ beforeEach(async () => {
   });
 
   await CalendarSlotModel.destroy({
+    where: {},
+    truncate: true,
+  });
+
+  await OutboxEventModel.destroy({
     where: {},
     truncate: true,
   });
@@ -242,8 +268,18 @@ describe("CreateBookingUseCase transaction integration", () => {
     const savedBookings = await getSavedBookings();
     const savedSlots = await getSavedCalendarSlots();
 
+
     // Booking must be saved.
-    expect(savedBookings).toHaveLength(1);
+    const savedOutboxEvents = await getSavedOutboxEvents();
+
+    expect(savedOutboxEvents).toHaveLength(1);
+
+    expect(savedOutboxEvents[0].aggregateType).toBe("BOOKING");
+    expect(savedOutboxEvents[0].aggregateId).toBe(result.id);
+    expect(savedOutboxEvents[0].eventType).toBe("BOOKING_CREATED");
+    expect(savedOutboxEvents[0].tenantId).toBe(TENANT_ID);
+    expect(savedOutboxEvents[0].customerId).toBe(CUSTOMER_ID);
+    expect(savedOutboxEvents[0].status).toBe("PENDING");
 
     const savedBooking = savedBookings[0];
 
@@ -260,7 +296,7 @@ describe("CreateBookingUseCase transaction integration", () => {
 
     expect(dateKey(savedBooking.checkInDate)).toBe(CHECK_IN);
     expect(dateKey(savedBooking.checkOutDate)).toBe(CHECK_OUT);
-
+   
     // Calendar must reserve December 1, 2 and 3.
     // Checkout date December 4 is excluded.
     expect(savedSlots).toHaveLength(3);
@@ -349,7 +385,9 @@ describe("CreateBookingUseCase transaction integration", () => {
     const savedSlots = await getSavedCalendarSlots();
 
     expect(savedSlots).toHaveLength(0);
+    const savedOutboxEvents = await getSavedOutboxEvents();
 
+    expect(savedOutboxEvents).toHaveLength(0);
     // Event must not be published.
     expect(eventBus.publish).not.toHaveBeenCalled();
   });
@@ -403,10 +441,76 @@ describe("CreateBookingUseCase transaction integration", () => {
 
     // Calendar reservation must also have rolled back.
     expect(savedSlots).toHaveLength(0);
+    const savedOutboxEvents = await getSavedOutboxEvents();
 
+    expect(savedOutboxEvents).toHaveLength(0);
+    
     // Event must not be published after failed transaction.
     expect(eventBus.publish).not.toHaveBeenCalled();
   });
+
+
+it("should rollback Booking and Outbox when Outbox write fails after INSERT", async () => {
+  const eventBus = createEventBus();
+
+  const useCase = createUseCase(eventBus);
+
+  /**
+   * Execute the REAL OutboxWriter first.
+   *
+   * The real OutboxRepository performs the actual INSERT.
+   * Then inject an error before the outer transaction commits.
+   *
+   * This verifies that the Booking and Outbox INSERTs
+   * are rolled back together.
+   */
+  const originalWrite = outboxWriter.write.bind(outboxWriter);
+
+  const writeSpy = jest
+    .spyOn(outboxWriter, "write")
+    .mockImplementation(async (event) => {
+      // Execute the real Outbox INSERT first.
+      await originalWrite(event);
+
+      // Inject failure after the INSERT.
+      throw new Error(
+        "Injected failure after Outbox INSERT"
+      );
+    });
+
+  try {
+    await expect(
+      useCase.execute(
+        createInput(),
+        {
+          customerId: CUSTOMER_ID,
+        }
+      )
+    ).rejects.toThrow(
+      "Injected failure after Outbox INSERT"
+    );
+  } finally {
+    writeSpy.mockRestore();
+  }
+
+  // Re-read database records after transaction rollback.
+  const savedBookings = await getSavedBookings();
+  const savedSlots = await getSavedCalendarSlots();
+  const savedOutboxEvents = await getSavedOutboxEvents();
+
+  // Booking INSERT must have rolled back.
+  expect(savedBookings).toHaveLength(0);
+
+  // No Calendar reservation may remain.
+  expect(savedSlots).toHaveLength(0);
+
+  // The actual Outbox INSERT must also have rolled back.
+  expect(savedOutboxEvents).toHaveLength(0);
+
+  // No domain event may be published after transaction failure.
+  expect(eventBus.publish).not.toHaveBeenCalled();
+});
+
 
   it("should keep Booking and Calendar committed when event publishing fails", async () => {
     const eventBus = {
@@ -432,7 +536,12 @@ describe("CreateBookingUseCase transaction integration", () => {
 
       const savedBookings = await getSavedBookings();
       const savedSlots = await getSavedCalendarSlots();
+     const savedOutboxEvents = await getSavedOutboxEvents();
 
+expect(savedOutboxEvents).toHaveLength(1);
+expect(savedOutboxEvents[0].aggregateType).toBe("BOOKING");
+expect(savedOutboxEvents[0].aggregateId).toBe(result.id);
+expect(savedOutboxEvents[0].eventType).toBe("BOOKING_CREATED");
       // Database transaction must remain committed.
       expect(savedBookings).toHaveLength(1);
       expect(savedBookings[0].id).toBe(result.id);
@@ -452,4 +561,4 @@ describe("CreateBookingUseCase transaction integration", () => {
     }
   });
 
-});
+})

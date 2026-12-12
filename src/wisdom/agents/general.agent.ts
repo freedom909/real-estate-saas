@@ -1,3 +1,4 @@
+
 // src/wisdom/agents/general.agent.ts
 
 import { inject, injectable } from "tsyringe";
@@ -6,7 +7,7 @@ import { SemanticContext } from "../semantic/semantic-context";
 import { AIContext } from "../contracts/ai-context";
 import { WisdomResponse } from "../contracts/response";
 import { AIDomain } from "../shared/enums/domain.enum";
-import { OpenAITool} from "@/wisdom/tools/openai.tool";
+import { OpenAITool } from "@/wisdom/tools/openai.tool";
 import { TOKENS_AI } from "@/modules/tokens/ai.tokens";
 
 @injectable()
@@ -14,9 +15,12 @@ export class GeneralAgent implements IDomainAgent {
   constructor(
     @inject(TOKENS_AI.OpenAITool)
     private ai: OpenAITool,
-  ) {}
+  ) { }
 
-  async execute(semantic: SemanticContext, _context: AIContext): Promise<WisdomResponse> {
+  async execute(
+    semantic: SemanticContext,
+    _context: AIContext,
+  ): Promise<WisdomResponse> {
     const prompt = `
 You are an AI assistant for a minshuku (民宿) booking platform.
 You MUST respond in Japanese (日本語).
@@ -35,15 +39,39 @@ The user said: "${semantic.rawInput}"
 簡潔に返答してください。
 `;
 
-    const response = await this.ai.generateText({ prompt });
-    const reply = typeof response === "string" ? response : JSON.stringify(response);
+    try {
+      const response = await this.ai.generateText({ prompt });
 
-    return {
-      success: true,
-      domain: AIDomain.GENERAL,
-      primaryAction: { name: "GENERAL", confidence: semantic.confidence ?? 0 },
-      summary: reply,
-      artifacts: [],
-    };
+      return {
+        success: true,
+        domain: AIDomain.GENERAL,
+        primaryAction: {
+          name: "GENERAL",
+          confidence: semantic.confidence ?? 0,
+        },
+        summary:
+          response?.trim() || "申し訳ありません。もう一度お話しいただけますか。",
+        artifacts: [],
+      };
+    } catch (error) {
+      console.error("[GeneralAgent] LLM execution failed:", error);
+
+      // LLM 服务不可用时，正常返回一条可供客人阅读的回复。
+      return {
+        success: true,
+        domain: AIDomain.GENERAL,
+        primaryAction: {
+          name: "GENERAL",
+          confidence: semantic.confidence ?? 0,
+        },
+        summary:
+          "申し訳ありません。ただいまAIアシスタントの応答に問題が発生しています。お手数ですが、少し時間をおいてからもう一度お試しください。",
+        artifacts: [],
+        metadata: {
+          error: true,
+          model: "fallback",
+        },
+      };
+    }
   }
 }

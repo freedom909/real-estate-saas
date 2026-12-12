@@ -1,4 +1,4 @@
-// src/wisdom/orchestration/response.stage.ts
+// src/wisdom/orchestration/stage/response.stage.ts
 
 import { injectable } from "tsyringe";
 import { IPipelineStage } from "./i-pipeline-stage";
@@ -21,6 +21,8 @@ export class ResponseStage implements IPipelineStage {
       metadata: {
         durationMs: Date.now() - ctx.startTime,
         executedSteps: raw?.executedSteps ?? [],
+        error: raw?.metadata?.error,
+        model: raw?.metadata?.model,
       },
     };
     console.log("Response+++:", ctx.response);

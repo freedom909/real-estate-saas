@@ -40,13 +40,23 @@ jest.mock("tsyringe", () => ({
 
 // Mock withAuthorization to pass through directly to resolver
 // This lets us test the resolver logic without the RBAC layer
+const mockAuthorizationConfigs: Array<{
+  action: unknown;
+  resource: unknown;
+  options: any;
+}> = [];
+
 jest.mock("@/infrastructure/auth/withAuthorization", () => ({
   withAuthorization: jest.fn(
-    (
-      _action: any,
-      _resource: any,
-      resolverFn: (...args: any[]) => any
-    ) => resolverFn
+    (action, resource, resolverFn, options) => {
+      mockAuthorizationConfigs.push({
+        action,
+        resource,
+        options,
+      });
+
+      return resolverFn;
+    }
   ),
 }));
 
@@ -68,11 +78,13 @@ jest.mock("@/core/listing/infrastructure/models/listing.model", () => {
 import { resolvers } from "@/subgraphs/booking/resolvers";
 import { container } from "tsyringe";
 import { requireAuth } from "@/infrastructure/auth/require.auth";
+import { withAuthorization } from "@/infrastructure/auth/withAuthorization";
+import { Action, Resource } from "@/rbac/types";
 
-const mockedRequireAuth =
-  requireAuth as unknown as jest.MockedFunction<
+const mockedRequireAuth = requireAuth as unknown as jest.MockedFunction<
     (...args: any[]) => Promise<any>
   >;
+  const mockedWithAuthorization = withAuthorization as unknown as jest.Mock;
 describe("Booking Resolvers", () => {
   let mockBookingRepo: any;
   let mockGetBookingUseCase: any;
@@ -125,6 +137,72 @@ describe("Booking Resolvers", () => {
       expect(result.booking.status).toBe("CANCELLED");
     });
   });
+
+
+describe("confirmBooking authorization ownership", () => {
+  it("should use booking.customerId as the confirmation resource owner", async () => {
+    const booking = {
+      id: "booking-1",
+      listingId: "listing-1",
+      customerId: "customer-001",
+    };
+
+    mockBookingRepo.findById.mockResolvedValue(booking);
+
+    // Find the CONFIRM + BOOKING authorization configuration.
+    const authorizationConfig = mockAuthorizationConfigs.find(
+      (config) =>
+        config.action === Action.CONFIRM &&
+        config.resource === Resource.BOOKING
+    );
+
+    expect(authorizationConfig).toBeDefined();
+
+    const options = authorizationConfig!.options as {
+      resolveOwnerId: (
+        context: any,
+        args: { id: string }
+      ) => Promise<string | null>;
+    };
+
+    // Execute the actual ownership resolver callback.
+    const ownerId = await options.resolveOwnerId(
+      {},
+      { id: "booking-1" }
+    );
+
+    expect(mockBookingRepo.findById).toHaveBeenCalledWith("booking-1");
+    expect(ownerId).toBe("customer-001");
+    expect(ownerId).not.toBe("listing-owner-001");
+  });
+
+  it("should return null when booking does not exist", async () => {
+    mockBookingRepo.findById.mockResolvedValue(null);
+
+const authorizationConfig = mockAuthorizationConfigs.find(
+  (config) =>
+    config.action === Action.CONFIRM &&
+    config.resource === Resource.BOOKING
+);
+
+expect(authorizationConfig).toBeDefined();
+
+const options = authorizationConfig!.options as {
+  resolveOwnerId: (
+    context: any,
+    args: { id: string }
+  ) => Promise<string | null>;
+};
+
+    const ownerId = await options.resolveOwnerId(
+      {},
+      { id: "missing-booking" }
+    );
+
+    expect(ownerId).toBeNull();
+  });
+});
+
 
   describe("booking query", () => {
     it("should return a booking by ID", async () => {

@@ -27,15 +27,16 @@ export class AuthGuard {
   ) {}
 
   /**
-   * Validate access token and its active session.
+   * Validate Authorization header, access token,
+   * blacklist status and active business session.
+   *
+   * Shared by HTTP and WebSocket authentication.
    */
-  public async validate(
-    req: Request
-  ): Promise<{ userId: string; sessionId: string }> {
+  public async validateAuthorizationHeader(
+    authHeader: string | undefined
+  ): Promise<{ userId: string; sessionId: string,email?:string,role?:string,activeTenantId: string | null}> {
 
     // 1. Extract Bearer token.
-    const authHeader = req.headers.authorization;
-
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       throw new UnauthorizedError("No authorization header");
     }
@@ -71,7 +72,9 @@ export class AuthGuard {
 
     // 5. Check token blacklist.
     if (payload.jti) {
-      const blacklisted = await this.blacklist.isBlacklisted(payload.jti);
+      const blacklisted = await this.blacklist.isBlacklisted(
+        payload.jti
+      );
 
       if (blacklisted) {
         throw new UnauthorizedError("Token blacklisted");
@@ -79,7 +82,6 @@ export class AuthGuard {
     }
 
     // 6. Find the active business session.
-    // This uses Session.id, NOT MongoDB _id.
     const session = await this.sessionRepo.findActiveBySessionId(
       payload.sessionId,
       payload.sub
@@ -105,12 +107,27 @@ export class AuthGuard {
     return {
       userId: payload.sub,
       sessionId: payload.sessionId,
+      email:payload.email,
+      role:payload.role,
+      activeTenantId: session.activeTenantId ?? null,
     };
   }
 
   /**
+   * Validate Express request.
+   * Delegates to the shared authentication logic.
+   */
+  public async validate(
+    req: Request
+  ): Promise<{ userId: string; sessionId: string,email?:string,role?:string,activeTenantId: string | null}> {
+    return this.validateAuthorizationHeader(
+      req.headers.authorization
+    );
+  }
+
+  /**
    * Express middleware.
-   * Always uses the same validation logic as validate().
+   * Uses the same validation logic as WebSocket.
    */
   public middleware() {
     return async (
@@ -123,7 +140,8 @@ export class AuthGuard {
 
         req.user = {
           userId: user.userId,
-          sessionId: user.sessionId,
+          sessionId: user.sessionId,     
+          tenantId:user.activeTenantId??null,
           type: "access",
         };
 

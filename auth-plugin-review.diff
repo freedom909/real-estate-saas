@@ -1,0 +1,277 @@
+﻿diff --git a/src/gateway/plugins/auth.plugin.ts b/src/gateway/plugins/auth.plugin.ts
+index 1e7375cd..2d0ca6b6 100644
+--- a/src/gateway/plugins/auth.plugin.ts
++++ b/src/gateway/plugins/auth.plugin.ts
+@@ -1,115 +1,197 @@
+-import { GraphQLError } from "graphql";
++
++import { GraphQLError, parse } from "graphql";
+ import jwt from "jsonwebtoken";
+-import { Role, normalizeRole, hasMinRole } from "@/core/shared/domain/role";
+-import { getOperationAuth } from "@/gateway/auth/operationMap";
+ import mongoose from "mongoose";
+ 
+-/**
+- * Gateway-level auth plugin.
+- *
+- * Intercepts every GraphQL operation at the gateway level and:
+- * 1. Decodes JWT from Authorization header
+- * 2. Looks up the session to get activeTenantId
+- * 3. Looks up the operation in the auth map
+- * 4. Rejects unauthenticated requests for protected operations
+- * 5. Rejects unauthorized requests (insufficient role)
+- * 6. Attaches decoded user + tenantId to gateway context
+- */
++import {
++  Role,
++  normalizeRole,
++  hasMinRole,
++} from "@/core/shared/domain/role";
++
++import {
++  getOperationAuthRequirements,
++} from "@/gateway/auth/operationMap";
++
++interface GatewayUser {
++  userId: string;
++  sessionId: string;
++  type: "access";
++  email?: string;
++  role: Role;
++  tenantId?: string | null;
++}
++
++interface GatewaySession {
++  id: string;
++  userId: string;
++  revoked?: boolean;
++  revokedAt?: Date | null;
++  status: string;
++  expiresAt?: Date | null;
++  activeTenantId?: string | null;
++}
++
++const validRoles = new Set<string>([
++  ...Object.values(Role),
++  "USER",
++  "MEMBER",
++  "TENANT_ADMIN",
++]);
+ export function createAuthPlugin() {
+   return {
+     async requestDidStart(requestContext: any) {
+       const { request, contextValue } = requestContext;
+-      const authHeader = contextValue?.authorization;
+ 
+-      // Decode user from JWT
+-      const user = await decodeUserFromHeader(authHeader);
+-      (contextValue as any).user = user;
++      // 1. Resolve authentication requirements from actual GraphQL root fields.
++      const query = request.query;
+ 
+-      // Lookup session to get activeTenantId
+-      if (user?.sessionId) {
+-        try {
+-          const SessionModel = mongoose.model("Session");
+-          const session = (await SessionModel
+-  .findOne({ id: user.sessionId })
+-  .lean()) as { activeTenantId?: string | null } | null;
+-          //Property 'activeTenantId' does not exist on type 'Required<{ _id: unknown; }> & { __v: number; }'.
+-          if (session?.activeTenantId) {
+-            (contextValue as any).tenantId = session.activeTenantId;
+-            (contextValue as any).user.tenantId = session.activeTenantId;
+-          }
+-        } catch {
+-          // Session model may not be registered in gateway ΓÇö skip gracefully
+-        }
++      if (!query || !query.trim()) {
++        throw new GraphQLError("Missing GraphQL query", {
++          extensions: { code: "BAD_REQUEST" },
++        });
+       }
+-    
+-      // For introspection and SDL queries, skip auth
+-      const query = request.query?.trim();
+-      if (!query || query.startsWith("{ __schema") || query.startsWith("query { __schema")) {
+-        return {};
++
++      let authRequirements;
++
++      try {
++        const document = parse(query);
++
++        authRequirements = getOperationAuthRequirements(
++          document,
++          request.operationName
++        );
++      } catch {
++        throw new GraphQLError(
++          "Invalid or unresolved GraphQL operation",
++          {
++            extensions: { code: "BAD_REQUEST" },
++          }
++        );
+       }
+ 
+-      // Parse operation name
+-      const operationName = request.operationName;
+-      if (!operationName) return {};
++      // 2. Validate identity and session.
++      // Public operations must remain available if optional authentication fails.
++      let user: GatewayUser | null = null;
++
++      try {
++        user = await validateGatewayUser(
++          contextValue?.authorization
++        );
++      } catch {
++        user = null;
++      }
+ 
+-      // Look up auth requirements
+-      const authReq = getOperationAuth(operationName);
+-      if (!authReq) return {}; // No auth requirement = public
++      (contextValue as any).user = user;
+ 
+-      // Check authentication
+-      if (authReq.authenticated && !user) {
+-        throw new GraphQLError("Unauthenticated", {
+-          extensions: { code: "UNAUTHENTICATED" },
+-        });
++      if (user?.tenantId) {
++        (contextValue as any).tenantId = user.tenantId;
+       }
+ 
+-      
+-      // Check minimum global role
+-      if (authReq.minRole && user) {
+-        const userRole = user.role;
++      // 3. Enforce authentication and role requirements.
++      for (const authMatch of authRequirements) {
++        const authReq = authMatch.requirement;
+ 
+-        if (!userRole) {
+-          throw new GraphQLError("Invalid user role", {
++        if (authReq.authenticated && !user) {
++          throw new GraphQLError("Unauthenticated", {
+             extensions: { code: "UNAUTHENTICATED" },
+           });
+         }
+ 
+-        if (!hasMinRole(userRole, authReq.minRole)) {
+-          throw new GraphQLError("Forbidden", {
+-            extensions: { code: "FORBIDDEN" },
+-          });
++        if (authReq.minRole && user) {
++          if (!hasMinRole(user.role, authReq.minRole)) {
++            throw new GraphQLError("Forbidden", {
++              extensions: { code: "FORBIDDEN" },
++            });
++          }
+         }
+       }
+ 
++      return {};
++    },
++  };
++}
++
++async function validateGatewayUser(
++  authHeader: string | undefined
++): Promise<GatewayUser | null> {
++  if (!authHeader?.startsWith("Bearer ")) {
++    return null;
++  }
++
++  const token = authHeader.slice(7).trim();
+ 
+-async function decodeUserFromHeader(authHeader: string | undefined) {
+-  if (!authHeader?.startsWith("Bearer ")) return null;
++  if (!token) {
++    return null;
++  }
+ 
+   try {
+-    const token = authHeader.replace("Bearer ", "");
+-    const decodedHeader = jwt.decode(token, { complete: true });
+-    const alg = decodedHeader?.header?.alg;
+-
+-    let secret: string;
+-    if (alg === "RS256") {
+-      secret = process.env.JWT_PUBLIC_KEY || process.env.ACCESS_TOKEN_SECRET!;
+-    } else {
+-      secret = process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET!;
++    const secret = process.env.ACCESS_TOKEN_SECRET;
++
++    if (!secret) {
++      return null;
+     }
+ 
++    // Match the Auth subgraph JwtService configuration.
+     const payload = jwt.verify(token, secret, {
+-      algorithms: alg === "RS256" ? ["RS256"] : ["HS256"],
+-    }) as any;
++      algorithms: ["HS256"],
++    }) as jwt.JwtPayload & {
++      type?: string;
++      sessionId?: string;
++      role?: string;
++      email?: string;
++    };
++
++    if (
++      payload.type !== "access" ||
++      typeof payload.sub !== "string" ||
++      !payload.sub.trim() ||
++      typeof payload.sessionId !== "string" ||
++      !payload.sessionId.trim()
++    ) {
++      return null;
++    }
++
++    const SessionModel = mongoose.model("Session");
++
++    const session = (await SessionModel.findOne({
++      id: payload.sessionId,
++      userId: payload.sub,
++      revoked: false,
++      status: "ACTIVE",
++      expiresAt: { $gt: new Date() },
++    }).lean()) as unknown as GatewaySession | null;
++
++    if (
++      !session ||
++      session.id !== payload.sessionId ||
++      session.userId !== payload.sub ||
++      session.revoked === true ||
++      !!session.revokedAt ||
++      session.status !== "ACTIVE" ||
++      !session.expiresAt ||
++      new Date(session.expiresAt).getTime() <= Date.now()
++    ) {
++      return null;
++    }
++
++const normalizedRoleValue = payload.role.trim().toUpperCase();
++
++if (!validRoles.has(normalizedRoleValue)) {
++  return null;
++}
++
++const normalizedRole = normalizeRole(normalizedRoleValue);
+ 
+     return {
+       userId: payload.sub,
+       sessionId: payload.sessionId,
+-      type: payload.type,
++      type: "access",
+       email: payload.email,
+-      role: payload.role ? normalizeRole(payload.role) : Role.CUSTOMER,
++      role: normalizedRole,
++      tenantId: session.activeTenantId ?? null,
+     };
+   } catch {
+     return null;
+   }
+ }
+-}}}

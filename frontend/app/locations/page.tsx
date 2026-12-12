@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { client } from '@/app/lib/apolloClient';
-import { LIST_LOCATIONS } from '@/graphql/locations';
+import { LIST_LOCATIONS } from './locations';
 
 interface Location {
   id: string;
